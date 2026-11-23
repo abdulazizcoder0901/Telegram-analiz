@@ -1025,3 +1025,119 @@ class ChurnWordingTests(unittest.TestCase):
         r = analyze_churn(days, [], members, timezone(timedelta(hours=5)), today=date(2026, 11, 30))
         self.assertIn("12 daqiqa ichida ketgan", " ".join(r["findings"]))
         self.assertIn("~12 daqiqada ketgan", render_churn_card(r))
+
+
+class PrivateChannelTests(unittest.TestCase):
+    """Yopiq kanal: taklif havolasi orqali topish va postlarni admin sessiyasidan olish."""
+
+    def test_invite_hash(self):
+        from telegram_analiz.admin_stats import invite_hash
+        self.assertEqual(invite_hash("https://t.me/+ZI8aT1-l_UA5MmYy"), "ZI8aT1-l_UA5MmYy")
+        self.assertEqual(invite_hash("+ZI8aT1-l_UA5MmYy"), "ZI8aT1-l_UA5MmYy")
+        self.assertEqual(invite_hash("https://t.me/joinchat/AbCdEfGh12"), "AbCdEfGh12")
+        self.assertIsNone(invite_hash("@junior_academy"))
+
+    def test_resolve_by_invite(self):
+        import asyncio
+        try:
+            from telethon.tl import functions, types
+        except ImportError:
+            self.skipTest("telethon o'rnatilmagan")
+        from telegram_analiz.admin_stats import resolve_channel
+        from telegram_analiz.loader import ExportError as EE
+
+        class Client:
+            def __init__(self, member=True):
+                self.member = member
+
+            async def __call__(self, req):
+                assert isinstance(req, functions.messages.CheckChatInviteRequest)
+                assert req.hash == "ZI8aT1-l_UA5MmYy"
+                if not self.member:
+                    return types.ChatInvite(title="Junior", photo=types.PhotoEmpty(id=0), participants_count=5849,
+                                            color=0)
+                return types.ChatInviteAlready(chat=types.Channel(id=123, title="Junior IT academy",
+                                                                  photo=types.ChatPhotoEmpty(), date=None,
+                                                                  access_hash=999))
+        peer = asyncio.run(resolve_channel(Client(), "https://t.me/+ZI8aT1-l_UA5MmYy"))
+        self.assertEqual((peer.channel_id, peer.access_hash), (123, 999))
+        with self.assertRaises(EE):
+            asyncio.run(resolve_channel(Client(member=False), "https://t.me/+ZI8aT1-l_UA5MmYy"))
+
+    def test_post_from_message_and_albums(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace as NS
+        from telegram_analiz.admin_stats import merge_albums, post_from_message
+
+        class ReactionEmoji(NS):
+            pass
+
+        class ReactionCustomEmoji(NS):
+            pass
+
+        class ReactionPaid(NS):
+            pass
+
+        def msg(i, **kw):
+            base = dict(id=i, date=datetime(2026, 11, 20, 14, 0, tzinfo=timezone.utc), message="", views=100,
+                        reactions=None, fwd_from=None, edit_date=None, grouped_id=None)
+            base.update(kw)
+            return NS(**base)
+        reacts = NS(results=[NS(reaction=ReactionEmoji(emoticon="❤"), count=5),
+                             NS(reaction=ReactionCustomEmoji(document_id=1), count=2),
+                             NS(reaction=ReactionPaid(), count=1)])
+        p = post_from_message(msg(10, message="Salom", photo=True, reactions=reacts, edit_date=1), 777)
+        self.assertEqual(p["media"], "photo")
+        self.assertEqual(p["reactions"], {"❤": 5, "✨ maxsus": 2, "⭐": 1})
+        self.assertEqual(p["link"], "https://t.me/c/777/10")
+        self.assertEqual(p["at"], "2026-11-20T14:00:00+00:00")
+        self.assertTrue(p["edited"])
+        self.assertEqual(post_from_message(msg(11, video_note=True, video=True), 1)["media"], "video_message")
+        self.assertEqual(post_from_message(msg(12, voice=True, document=True), 1)["media"], "voice_message")
+        self.assertIsNone(post_from_message(msg(13, message="faqat matn"), 1)["media"])
+        album = [post_from_message(msg(20, photo=True, grouped_id=5, views=90), 1),
+                 post_from_message(msg(21, photo=True, grouped_id=5, message="Albom matni", views=120,
+                                       reactions=NS(results=[NS(reaction=ReactionEmoji(emoticon="👍"), count=3)])), 1),
+                 post_from_message(msg(22, message="alohida"), 1)]
+        merged = merge_albums(album)
+        self.assertEqual([m["id"] for m in merged], [20, 22])
+        self.assertEqual((merged[0]["media"], merged[0]["text"], merged[0]["views"], merged[0]["reactions"]),
+                         ("album", "Albom matni", 120, {"👍": 3}))
+        self.assertNotIn("group", merged[0])
+
+    def test_dashboard_uses_admin_posts_when_channel_is_private(self):
+        from unittest import mock
+        mod, env, raw = FollowersTests._api(FollowersTests())
+        raw["channel_info"] = {"id": 777, "title": "Junior IT academy", "description": "Yopiq kanal",
+                               "subscribers": 5849}
+        raw["posts"] = [
+            {"id": 1, "at": "2026-10-10T14:00:00+00:00", "text": "Kurs narxi, adminga yozing", "views": 1500,
+             "reactions": {"❤": 4}, "media": "photo", "forwarded": None, "edited": False,
+             "link": "https://t.me/c/777/1"},
+            {"id": 2, "at": "2026-10-12T14:00:00+00:00", "text": "Foydali maslahat", "views": 1800,
+             "reactions": {}, "media": None, "forwarded": None, "edited": False, "link": "https://t.me/c/777/2"},
+        ]
+
+        def no_public(*a, **kw):
+            raise AssertionError("yopiq kanalda ochiq sahifa chaqirilmasligi kerak")
+        mod.fetch_page = no_public
+        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+ZI8aT1-l_UA5MmYy"}):
+            status, _, body, _ = mod.run({"month": ["2026-10"]})
+            _, _, js, _ = mod.run({"month": ["2026-10"], "format": ["json"]})
+        self.assertEqual(status, 200)
+        d = json.loads(js)
+        self.assertEqual((d["totals"]["messages"], d["chat"]["subscribers"]), (2, 5849))
+        self.assertEqual(d["channel"]["total_views"], 3300)
+        self.assertIn("https://t.me/c/777/2", body)
+        self.assertIn("Junior: Telegram", body)
+
+    def test_private_channel_error_page(self):
+        from unittest import mock
+        mod, env, raw = FollowersTests._api(FollowersTests())
+        raw["posts_error"] = "ChannelPrivateError: kanalga kirish yo'q"
+        mod.fetch_page = lambda *a, **kw: ""
+        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+ZI8aT1-l_UA5MmYy"}):
+            status, _, body, _ = mod.run({"month": ["2026-10"]})
+        self.assertEqual(status, 502)
+        self.assertIn("Kanal yopiq va postlarni Telegram", body)
+        self.assertIn("ChannelPrivateError", body)

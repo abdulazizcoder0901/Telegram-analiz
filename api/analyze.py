@@ -67,10 +67,37 @@ def admin_configured(env=None) -> bool:
     return all(env.get(k) for k in ("TG_API_ID", "TG_API_HASH", "TG_SESSION"))
 
 
+def private_channel_ref(channel: str) -> str | None:
+    """Yopiq kanal: TG_CHANNEL (taklif havolasi) sozlangan bo'lsa — postlar ham Telegram API'dan olinadi."""
+    ref = (os.environ.get("TG_CHANNEL") or "").strip()
+    return ref if ref and channel == DEFAULT_CHANNEL else None
+
+
 def fetch_admin(channel: str) -> dict:
     """Telegram admin statistikasi (Vercel muhitidagi TG_* kalitlari bilan)."""
-    return admin_stats.fetch_stats("@" + channel, int(os.environ["TG_API_ID"]), os.environ["TG_API_HASH"],
-                                   os.environ["TG_SESSION"], timeout=ADMIN_TIMEOUT)
+    private = private_channel_ref(channel)
+    return admin_stats.fetch_stats(private or "@" + channel, int(os.environ["TG_API_ID"]),
+                                   os.environ["TG_API_HASH"], os.environ["TG_SESSION"],
+                                   timeout=ADMIN_TIMEOUT, with_posts=bool(private))
+
+
+def posts_entry(raw: dict, tz, fetched: float) -> dict:
+    """Admin ma'lumotidagi postlar → collect() natijasi bilan bir xil ko'rinish."""
+    from telegram_analiz.loader import Message
+
+    info = raw.get("channel_info") or {}
+    posts = {}
+    for p in raw.get("posts") or []:
+        when = datetime.fromisoformat(p["at"]).astimezone(tz).replace(tzinfo=None)
+        posts[p["id"]] = Message(
+            id=p["id"], date=when, sender=info.get("title") or DEFAULT_CHANNEL, sender_id=DEFAULT_CHANNEL,
+            text=p.get("text") or "", kind="message", media_type=p.get("media"),
+            forwarded_from=p.get("forwarded"), edited=bool(p.get("edited")), reactions=p.get("reactions") or {},
+            views=p.get("views"), link=p.get("link"),
+        )
+    return {"fetched": fetched, "posts": posts, "complete": False,
+            "info": {"title": info.get("title"), "description": info.get("description"),
+                     "subscribers": info.get("subscribers")}}
 
 
 ADMIN_LOCK_SECONDS = 90  # shu vaqt ichida Telegram'ga faqat bitta nusxa ulanadi
@@ -395,13 +422,26 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     min_fetched = now if refresh else max(slot_start(now), version)
 
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        admin_future = pool.submit(admin_data, channel, min_fetched)  # postlar bilan parallel
-        try:
-            entry = collect(channel, tz_raw, tz, since, min_fetched, started + TIME_BUDGET)
-        except ExportError as exc:
-            return _error_page(str(exc), 404 if "topilmadi" in str(exc) else 502)
-        admin_entry = admin_future.result()
+    if private_channel_ref(channel) and admin_configured():
+        # Yopiq kanal: ochiq veb-sahifa yo'q — postlar ham admin sessiyasi orqali (bitta ulanishda).
+        admin_entry = admin_data(channel, min_fetched)
+        raw = (admin_entry or {}).get("raw") or {}
+        if raw.get("posts") is None:
+            reason = raw.get("posts_error") or (admin_entry or {}).get("fetch_error") or "noma'lum xato"
+            return _error_page(f"Kanal yopiq va postlarni Telegram'dan olib bo'lmadi: {reason}", 502)
+        entry = posts_entry(raw, tz, (admin_entry or {}).get("fetched") or time.time())
+    else:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            admin_future = pool.submit(admin_data, channel, min_fetched)  # postlar bilan parallel
+            try:
+                entry = collect(channel, tz_raw, tz, since, min_fetched, started + TIME_BUDGET)
+            except ExportError as exc:
+                msg = str(exc)
+                if "topilmadi" in msg:
+                    msg += (" Kanal yopiq bo'lsa, Vercel'ga TG_CHANNEL (kanalning taklif havolasi) qo'shing — "
+                            "postlar admin sessiyasi orqali olinadi.")
+                return _error_page(msg, 404 if "topilmadi" in str(exc) else 502)
+            admin_entry = admin_future.result()
 
     if refresh:
         # Yangi ma'lumot olindi: shu vaqtni "v" qilib qayta yo'naltiramiz, keyingi barcha

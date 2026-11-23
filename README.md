@@ -106,6 +106,11 @@ umumiy saqlanadi (`tg:<kanal>:admin_raw`) va qolgan nusxalar shuni ishlatadi. St
 qolsa (masalan, sessiya bekor qilingan bo'lsa), sahifa tepasida sariq ogohlantirish chiqadi; unda
 `make_session` bilan yangi `TG_SESSION` yaratib, Vercel'da almashtiring va qayta deploy qiling.
 
+**Yopiq kanal.** Kanal yopiq bo'lsa (ochiq @username yo'q), `t.me/s/...` sahifasi ishlamaydi. Unda Vercel'ga
+`TG_CHANNEL` = kanalning taklif havolasi (`https://t.me/+...`) qo'shing: sayt kanalni shu havola orqali topadi
+(sessiya akkaunti kanalda admin/a'zo bo'lishi kerak) va postlarni (oxirgi 120 kun), kanal nomi va obunachilar
+sonini ham admin sessiyasi orqali, statistika bilan bitta ulanishda oladi.
+
 `TG_SESSION` akkauntingizga kirish kalitidir: hech kimga bermang. Bekor qilish: Telegram →
 Sozlamalar → Qurilmalar → "Junior Telegram dashboard" → Tugatish.
 

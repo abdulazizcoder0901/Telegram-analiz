@@ -20,6 +20,7 @@ import calendar
 import html
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -86,10 +87,125 @@ async def _member_events(client, entity, hash_key: str | None) -> list[dict[str,
     return events
 
 
-async def _fetch_async(client, channel: str, hash_key: str | None = None) -> dict[str, Any]:
+INVITE_RE = re.compile(r"(?:^\+|(?:t\.me|telegram\.me)/(?:\+|joinchat/))([A-Za-z0-9_-]{8,})")
+POSTS_DAYS = 120  # yopiq kanal: shuncha kunlik postlar Telegram API'dan olinadi
+POSTS_LIMIT = 1500
+
+
+def invite_hash(ref: str) -> str | None:
+    """'https://t.me/+AbC...' yoki '+AbC...' → 'AbC...'; username bo'lsa None."""
+    m = INVITE_RE.search((ref or "").strip())
+    return m.group(1) if m else None
+
+
+async def resolve_channel(client, ref: str):
+    """Kanalni topadi: yopiq kanal — taklif havolasi orqali (akkaunt a'zo bo'lishi kerak), ochiq — @username."""
+    from telethon import functions, utils
+
+    h = invite_hash(ref)
+    if not h:
+        return await client.get_input_entity(ref)
+    res = await client(functions.messages.CheckChatInviteRequest(hash=h))
+    chat = getattr(res, "chat", None)
+    if chat is None:
+        raise ExportError("Akkaunt bu kanalga a'zo emas: avval taklif havolasi orqali kanalga qo'shiling.")
+    return utils.get_input_peer(chat)
+
+
+def _media_kind(msg: Any) -> str | None:
+    for attr, kind in (("poll", "poll"), ("video_note", "video_message"), ("voice", "voice_message"),
+                       ("sticker", "sticker"), ("gif", "animation"), ("video", "video_file"),
+                       ("audio", "audio_file"), ("photo", "photo"), ("document", "file")):
+        if getattr(msg, attr, None):
+            return kind
+    return None
+
+
+def _reactions(msg: Any) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for rc in getattr(getattr(msg, "reactions", None), "results", None) or []:
+        r = getattr(rc, "reaction", None)
+        name = type(r).__name__
+        key = getattr(r, "emoticon", None) or ("⭐" if "Paid" in name else "✨ maxsus")
+        out[key] = out.get(key, 0) + int(getattr(rc, "count", 0) or 0)
+    return out
+
+
+def post_from_message(msg: Any, channel_id: int | None) -> dict[str, Any]:
+    """Telethon xabari → JSON (umumiy keshda saqlash uchun)."""
+    when = msg.date if msg.date.tzinfo else msg.date.replace(tzinfo=timezone.utc)
+    fwd = getattr(msg, "fwd_from", None)
+    return {
+        "id": msg.id,
+        "at": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        "text": (getattr(msg, "message", None) or "")[:600],
+        "views": getattr(msg, "views", None),
+        "reactions": _reactions(msg),
+        "media": _media_kind(msg),
+        "forwarded": (getattr(fwd, "from_name", None) or "?") if fwd else None,
+        "edited": bool(getattr(msg, "edit_date", None)) and not getattr(msg, "edit_hide", False),
+        "group": getattr(msg, "grouped_id", None),
+        "link": f"https://t.me/c/{channel_id}/{msg.id}" if channel_id else None,
+    }
+
+
+def merge_albums(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Albom (bir grouped_id dagi bir nechta rasm/video) — bitta post, ochiq sahifadagi kabi."""
+    out: list[dict[str, Any]] = []
+    groups: dict[Any, dict[str, Any]] = {}
+    for p in sorted(posts, key=lambda p: p["id"]):
+        g = p.get("group")
+        if not g:
+            out.append(p)
+            continue
+        if g not in groups:
+            groups[g] = dict(p, media="album", reactions=dict(p["reactions"]))
+            out.append(groups[g])
+            continue
+        a = groups[g]
+        a["text"] = a["text"] or p["text"]
+        a["views"] = max(a["views"] or 0, p["views"] or 0) or a["views"]
+        for k, v in p["reactions"].items():
+            a["reactions"][k] = a["reactions"].get(k, 0) + v
+    for p in out:
+        p.pop("group", None)
+    return out
+
+
+async def _channel_posts(client, entity, channel_id: int | None) -> list[dict[str, Any]]:
+    from telethon import types
+
+    since = datetime.now(timezone.utc) - timedelta(days=POSTS_DAYS)
+    posts = []
+    async for msg in client.iter_messages(entity, limit=POSTS_LIMIT):
+        when = msg.date if msg.date.tzinfo else msg.date.replace(tzinfo=timezone.utc)
+        if when < since:
+            break
+        if isinstance(msg, types.MessageService) or getattr(msg, "action", None):
+            continue
+        posts.append(post_from_message(msg, channel_id))
+    return merge_albums(posts)
+
+
+async def _channel_info(client, entity) -> dict[str, Any]:
+    from telethon import functions
+
+    full = await client(functions.channels.GetFullChannelRequest(channel=entity))
+    chat = (full.chats or [None])[0]
+    return {
+        "id": getattr(chat, "id", None),
+        "title": getattr(chat, "title", None),
+        "username": getattr(chat, "username", None),
+        "description": getattr(full.full_chat, "about", None),
+        "subscribers": getattr(full.full_chat, "participants_count", None),
+    }
+
+
+async def _fetch_async(client, channel: str, hash_key: str | None = None,
+                       with_posts: bool = False) -> dict[str, Any]:
     from telethon import errors, functions, types
 
-    entity = await client.get_input_entity(channel)
+    entity = await resolve_channel(client, channel)
     request = functions.stats.GetBroadcastStatsRequest(channel=entity)
     sender = None
     try:
@@ -124,6 +240,16 @@ async def _fetch_async(client, channel: str, hash_key: str | None = None) -> dic
     except Exception as exc:  # noqa: BLE001 — jurnal bo'lmasa ham statistika ishlayversin
         member_error = f"{type(exc).__name__}: {exc}"
 
+    extra: dict[str, Any] = {}
+    if with_posts:
+        # Yopiq kanal: postlar va kanal ma'lumoti ham shu ulanishda (ochiq veb-sahifa yo'q).
+        try:
+            info = await _channel_info(client, entity)
+            extra["channel_info"] = info
+            extra["posts"] = await _channel_posts(client, entity, info.get("id"))
+        except Exception as exc:  # noqa: BLE001
+            extra["posts_error"] = f"{type(exc).__name__}: {exc}"
+
     def abs_value(v):
         return {"current": v.current, "previous": v.previous} if v is not None else None
 
@@ -143,11 +269,12 @@ async def _fetch_async(client, channel: str, hash_key: str | None = None) -> dic
         "graph_errors": graph_errors,
         "member_events": member_events,
         "member_events_error": member_error,
+        **extra,
     }
 
 
 def fetch_stats(channel: str, api_id: int, api_hash: str, session: str = "telegram_analiz",
-                timeout: float | None = None) -> dict[str, Any]:
+                timeout: float | None = None, with_posts: bool = False) -> dict[str, Any]:
     """``session`` — sessiya fayli nomi yoki ``make_session`` bergan matnli kalit (StringSession)."""
     try:
         from telethon import TelegramClient, errors
@@ -171,7 +298,7 @@ def fetch_stats(channel: str, api_id: int, api_hash: str, session: str = "telegr
             await client.start()  # birinchi marta telefon raqam va kod so'raydi
         async with client:
             try:
-                return await _fetch_async(client, channel, api_hash)
+                return await _fetch_async(client, channel, api_hash, with_posts=with_posts)
             except errors.ChatAdminRequiredError as exc:
                 raise ExportError(
                     "Statistika yopiq: akkauntingiz bu kanalda admin emas yoki kanalda statistika "
