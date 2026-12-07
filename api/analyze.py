@@ -511,6 +511,24 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     result["plan_context"] = {k: plan_ctx[k] for k in ("month", "days_total", "days_elapsed", "actuals")}
     if followers is not None:
         result["followers"] = followers
+    raw_admin = (admin_entry or {}).get("raw") or {}
+    if raw_admin.get("similar") is not None or raw_admin.get("similar_error"):
+        result["similar_channels"] = raw_admin.get("similar") or []
+        if raw_admin.get("similar_error"):
+            result["similar_error"] = raw_admin["similar_error"]
+    if raw_admin.get("posts"):
+        # Eng ko'p izoh ("+" lid) olgan postlar — tanlangan davr bo'yicha.
+        in_range = [p for p in raw_admin["posts"] if p.get("comments") is not None
+                    and (not start or datetime.fromisoformat(p["at"]).astimezone(tz).date() >= start)
+                    and (not end or datetime.fromisoformat(p["at"]).astimezone(tz).date() <= end)]
+        result["comments"] = {
+            "total": sum(p["comments"] for p in in_range),
+            "posts": len(in_range),
+            "top_posts": [{"date": datetime.fromisoformat(p["at"]).astimezone(tz).strftime("%Y-%m-%d %H:%M"),
+                           "comments": p["comments"], "views": p.get("views"), "media": p.get("media"),
+                           "text": (p.get("text") or "")[:160], "link": p.get("link")}
+                          for p in sorted(in_range, key=lambda p: -(p["comments"] or 0))[:15]],
+        }
     if q("format") == "json":
         if compare:
             result["compare"] = {k: compare.get(k) for k in ("totals", "channel")}

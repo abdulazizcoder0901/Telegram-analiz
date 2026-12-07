@@ -1104,16 +1104,20 @@ class PrivateChannelTests(unittest.TestCase):
         self.assertEqual((merged[0]["media"], merged[0]["text"], merged[0]["views"], merged[0]["reactions"]),
                          ("album", "Albom matni", 120, {"👍": 3}))
         self.assertNotIn("group", merged[0])
+        withc = post_from_message(msg(30, message="+ qoldiring", replies=NS(replies=17)), 1)
+        self.assertEqual(withc["comments"], 17)
+        self.assertIsNone(post_from_message(msg(31), 1)["comments"])
 
     def test_dashboard_uses_admin_posts_when_channel_is_private(self):
         from unittest import mock
         mod, env, raw = FollowersTests._api(FollowersTests())
         raw["channel_info"] = {"id": 777, "title": "Junior IT academy", "description": "Yopiq kanal",
                                "subscribers": 5849}
+        raw["similar"] = [{"title": "Boshqa IT maktab", "username": "boshqa_it", "subscribers": 12000}]
         raw["posts"] = [
             {"id": 1, "at": "2026-10-10T14:00:00+00:00", "text": "Kurs narxi, adminga yozing", "views": 1500,
              "reactions": {"❤": 4}, "media": "photo", "forwarded": None, "edited": False,
-             "link": "https://t.me/c/777/1"},
+             "link": "https://t.me/c/777/1", "comments": 23},
             {"id": 2, "at": "2026-10-12T14:00:00+00:00", "text": "Foydali maslahat", "views": 1800,
              "reactions": {}, "media": None, "forwarded": None, "edited": False, "link": "https://t.me/c/777/2"},
         ]
@@ -1128,6 +1132,8 @@ class PrivateChannelTests(unittest.TestCase):
         d = json.loads(js)
         self.assertEqual((d["totals"]["messages"], d["chat"]["subscribers"]), (2, 5849))
         self.assertEqual(d["channel"]["total_views"], 3300)
+        self.assertEqual(d["similar_channels"][0]["username"], "boshqa_it")
+        self.assertEqual((d["comments"]["total"], d["comments"]["top_posts"][0]["comments"]), (23, 23))
         self.assertIn("https://t.me/c/777/2", body)
         self.assertIn("Junior: Telegram", body)
 
@@ -1141,3 +1147,23 @@ class PrivateChannelTests(unittest.TestCase):
         self.assertEqual(status, 502)
         self.assertIn("Kanal yopiq va postlarni Telegram", body)
         self.assertIn("ChannelPrivateError", body)
+
+
+class SimilarChannelsTests(unittest.TestCase):
+    def test_similar_channels_request(self):
+        import asyncio
+        from types import SimpleNamespace as NS
+        try:
+            from telethon.tl import functions
+        except ImportError:
+            self.skipTest("telethon o'rnatilmagan")
+        from telegram_analiz.admin_stats import _similar_channels
+
+        class Client:
+            async def __call__(self, req):
+                assert isinstance(req, functions.channels.GetChannelRecommendationsRequest)
+                return NS(chats=[NS(title="Mars IT", username="marsit", participants_count=70000),
+                                 NS(title="Yopiq kanal", username=None, participants_count=None)])
+        out = asyncio.run(_similar_channels(Client(), "peer"))
+        self.assertEqual(out[0], {"title": "Mars IT", "username": "marsit", "subscribers": 70000})
+        self.assertIsNone(out[1]["username"])

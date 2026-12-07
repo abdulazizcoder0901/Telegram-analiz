@@ -146,6 +146,8 @@ def post_from_message(msg: Any, channel_id: int | None) -> dict[str, Any]:
         "edited": bool(getattr(msg, "edit_date", None)) and not getattr(msg, "edit_hide", False),
         "group": getattr(msg, "grouped_id", None),
         "link": f"https://t.me/c/{channel_id}/{msg.id}" if channel_id else None,
+        # Izohlar soni — lidlar "+" izoh orqali keladi.
+        "comments": getattr(getattr(msg, "replies", None), "replies", None),
     }
 
 
@@ -167,6 +169,8 @@ def merge_albums(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         a["views"] = max(a["views"] or 0, p["views"] or 0) or a["views"]
         for k, v in p["reactions"].items():
             a["reactions"][k] = a["reactions"].get(k, 0) + v
+        if p.get("comments") is not None:
+            a["comments"] = (a.get("comments") or 0) + p["comments"]
     for p in out:
         p.pop("group", None)
     return out
@@ -185,6 +189,18 @@ async def _channel_posts(client, entity, channel_id: int | None) -> list[dict[st
             continue
         posts.append(post_from_message(msg, channel_id))
     return merge_albums(posts)
+
+
+async def _similar_channels(client, entity) -> list[dict[str, Any]]:
+    """Telegram'ning "o'xshash kanallar" tavsiyasi (kanal sahifasida ko'rinadigan ro'yxat)."""
+    from telethon import functions
+
+    res = await client(functions.channels.GetChannelRecommendationsRequest(channel=entity))
+    out = []
+    for ch in getattr(res, "chats", None) or []:
+        out.append({"title": getattr(ch, "title", None), "username": getattr(ch, "username", None),
+                    "subscribers": getattr(ch, "participants_count", None)})
+    return out
 
 
 async def _channel_info(client, entity) -> dict[str, Any]:
@@ -249,6 +265,10 @@ async def _fetch_async(client, channel: str, hash_key: str | None = None,
             extra["posts"] = await _channel_posts(client, entity, info.get("id"))
         except Exception as exc:  # noqa: BLE001
             extra["posts_error"] = f"{type(exc).__name__}: {exc}"
+        try:
+            extra["similar"] = await _similar_channels(client, entity)
+        except Exception as exc:  # noqa: BLE001 — tavsiya bo'lmasa ham qolgani ishlayversin
+            extra["similar_error"] = f"{type(exc).__name__}: {exc}"
 
     def abs_value(v):
         return {"current": v.current, "previous": v.previous} if v is not None else None
