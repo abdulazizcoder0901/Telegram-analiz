@@ -411,6 +411,10 @@ class FakeRedis:
         elif cmd[0] == "HMGET":
             h = self.data.get(cmd[1], {})
             result = [h.get(k) for k in cmd[2:]]
+        elif cmd[0] == "HINCRBY":
+            h = self.data.setdefault(cmd[1], {})
+            h[cmd[2]] = str(int(h.get(cmd[2], 0)) + int(cmd[3]))
+            result = int(h[cmd[2]])
         elif cmd[0] == "DEL":
             result = int(self.data.pop(cmd[1], None) is not None)
         else:
@@ -1167,3 +1171,81 @@ class SimilarChannelsTests(unittest.TestCase):
         out = asyncio.run(_similar_channels(Client(), "peer"))
         self.assertEqual(out[0], {"title": "Mars IT", "username": "marsit", "subscribers": 70000})
         self.assertIsNone(out[1]["username"])
+
+
+class JoinBotTests(unittest.TestCase):
+    TOKEN = "123:abc"
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("api_bot", Path(__file__).parent.parent / "api" / "bot.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.calls = []
+        self.reply = {"ok": True, "result": True}
+
+    def api_factory(self, token):
+        def call(method, params):
+            self.calls.append((method, params))
+            return self.reply
+        return call
+
+    def store(self):
+        from telegram_analiz.history import HistoryStore, JSONStore
+        self.redis = FakeRedis()
+        return JSONStore(HistoryStore("https://x", "t", opener=self.redis))
+
+    def post(self, update, secret=None, env=None, store=None):
+        from telegram_analiz import bot
+        headers = {"X-Telegram-Bot-Api-Secret-Token": bot.webhook_secret(self.TOKEN) if secret is None else secret}
+        return self.mod.handle_post(headers, json.dumps(update).encode(), env=env or {"TG_BOT_TOKEN": self.TOKEN},
+                                    api_factory=self.api_factory, store=store)
+
+    @staticmethod
+    def join(chat_id=-100555, user_id=42):
+        return {"update_id": 1, "chat_join_request": {"chat": {"id": chat_id}, "from": {"id": user_id}}}
+
+    def test_approves_join_request_and_counts(self):
+        from datetime import date
+        store = self.store()
+        status, out = self.post(self.join(), store=store)
+        self.assertEqual(status, 200)
+        self.assertEqual(out["action"], "approved")
+        self.assertEqual(self.calls, [("approveChatJoinRequest", {"chat_id": -100555, "user_id": 42})])
+        self.assertEqual(self.redis.data["tg:junior_academy:bot_approved"][date.today().isoformat()], "1")
+
+    def test_wrong_secret_is_rejected(self):
+        status, _ = self.post(self.join(), secret="nope")
+        self.assertEqual(status, 403)
+        self.assertEqual(self.calls, [])
+        status, _ = self.mod.handle_post({}, b"{}", env={})
+        self.assertEqual(status, 403)
+
+    def test_other_updates_ignored(self):
+        status, out = self.post({"update_id": 2, "message": {"text": "salom"}})
+        self.assertEqual((status, out["action"]), (200, "ignored"))
+        self.assertEqual(self.calls, [])
+
+    def test_telegram_error_still_200(self):
+        self.reply = {"ok": False, "description": "HIDE_REQUESTER_MISSING"}
+        status, out = self.post(self.join())
+        self.assertEqual((status, out["action"]), (200, "error"))
+
+    def test_only_first_channel_or_configured_one(self):
+        store = self.store()
+        self.post(self.join(chat_id=-1001), store=store)
+        _, out = self.post(self.join(chat_id=-1002), store=store)
+        self.assertEqual(out["action"], "foreign_chat")
+        _, out = self.post(self.join(chat_id=-1002), env={"TG_BOT_TOKEN": self.TOKEN, "TG_CHANNEL_ID": "-1003"})
+        self.assertEqual(out["action"], "foreign_chat")
+
+    def test_setup_needs_key(self):
+        env = {"TG_BOT_TOKEN": self.TOKEN, "BOT_SETUP_KEY": "k1"}
+        self.assertEqual(self.mod.handle_get({"key": ["bad"]}, env=env, api_factory=self.api_factory)[0], 403)
+        self.assertEqual(self.mod.handle_get({}, env={"TG_BOT_TOKEN": self.TOKEN}, api_factory=self.api_factory)[0], 403)
+        status, out = self.mod.handle_get({"key": ["k1"], "setup": ["1"]}, env=env, api_factory=self.api_factory)
+        self.assertEqual(status, 200)
+        method, params = self.calls[0]
+        self.assertEqual(method, "setWebhook")
+        self.assertEqual(params["allowed_updates"], ["chat_join_request"])
+        self.assertTrue(params["url"].endswith("/api/bot"))

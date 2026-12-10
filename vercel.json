@@ -4,6 +4,9 @@
   "functions": {
     "api/analyze.py": {
       "maxDuration": 60
+    },
+    "api/bot.py": {
+      "maxDuration": 10
     }
   },
   "rewrites": [
