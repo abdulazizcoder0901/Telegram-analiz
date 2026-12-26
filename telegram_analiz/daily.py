@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import html
 import json
+import os
 import secrets
 import time
 import urllib.request
@@ -19,8 +20,9 @@ from . import bot, plan
 from .filters import MONTHS_FULL
 from .history import CHANNEL
 
-SITE = "https://telegram-analiz-ten.vercel.app"
-WEBHOOK_URL = SITE + "/api/bot"
+VERCEL = "https://telegram-analiz-ten.vercel.app"
+SITE = os.environ.get("SITE_URL") or VERCEL  # hisobotdagi havola
+WEBHOOK_URL = VERCEL + "/api/bot"
 CONFIG_KEY = "tg:report_bot"
 SENT_KEY = "tg:report_sent:{day}"
 

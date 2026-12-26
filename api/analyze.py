@@ -63,6 +63,7 @@ _CACHE: dict[tuple[str, str], dict] = {}
 _COLLECT_LOCK = threading.Lock()  # bitta nusxa bir vaqtda bir nechta so'rovni bajarishi mumkin
 # kanal → {"fetched": epoch, "raw": dict|None, "series": {date: row}, "error": str|None}
 _ADMIN: dict[str, dict] = {}
+LIVE = None  # doimiy serverda live.LiveLink: Telegram so'rovlari shu bitta ulanishdan o'tadi
 
 
 def admin_configured(env=None) -> bool:
@@ -93,6 +94,8 @@ def private_channel_ref(channel: str) -> str | None:
 
 def fetch_admin(channel: str) -> dict:
     """Telegram admin statistikasi (TG_API_* kalitlari va ulangan sessiya bilan)."""
+    if LIVE is not None and channel == DEFAULT_CHANNEL:
+        return LIVE.fetch(ADMIN_TIMEOUT)
     private = private_channel_ref(channel)
     return admin_stats.fetch_stats(private or "@" + channel, int(os.environ["TG_API_ID"]),
                                    os.environ["TG_API_HASH"], telegram_session(),
@@ -161,7 +164,9 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
 
     if attempted < min_fetched:
         locked = True
-        if store:
+        if LIVE is not None:  # qulf doimiy ulanishning o'zida; u tiklanguncha umumiy nusxa ko'rsatiladi
+            locked, fetch_error = LIVE.ready, None if LIVE.ready else LIVE.error or fetch_error
+        elif store:
             try:
                 locked = store._command("SET", lock_key, str(int(now)), "NX", "EX", str(ADMIN_LOCK_SECONDS)) == "OK"
             except Exception as exc:  # noqa: BLE001 — qulfsiz ulanish sessiyani bekor qildirishi mumkin
@@ -195,7 +200,7 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
                     js.set(shared_key, {"attempt": attempted, "fetched": data_at, "raw": raw, "error": fetch_error})
                 except Exception as exc:  # noqa: BLE001
                     print(f"[admin] umumiy keshga yozib bo'lmadi: {exc}", flush=True)
-        else:
+        elif LIVE is None:
             print("[admin] boshqa nusxa Telegram'ga ulanmoqda — umumiy nusxa ishlatiladi", flush=True)
 
     fresh = admin_stats.daily_series(raw) if raw else {}

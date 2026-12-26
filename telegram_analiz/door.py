@@ -17,6 +17,7 @@ from .history import storage_name
 COOKIE = "jr_names"
 KEEP = 40  # sahnada ko'rsatiladigan oxirgi hodisalar
 TTL = 48 * 3600
+LIVE = None  # doimiy serverda: oxirgi ma'lumotni qaytaradigan funksiya (cloudflare/server.py o'rnatadi)
 
 
 def storage_key(channel: str) -> str:
@@ -47,9 +48,9 @@ def save(store: Any, channel: str, data: dict[str, Any]) -> None:
     store.store._command("SET", storage_key(channel), json.dumps(data, ensure_ascii=False), "EX", str(TTL))
 
 
-def public_view(data: dict[str, Any] | None, with_names: bool) -> dict[str, Any]:
+def public_view(data: dict[str, Any] | None, with_names: bool, live: bool = False) -> dict[str, Any]:
     data = data or {}
-    return {"ready": bool(data), "names": with_names, "joined": data.get("joined", 0), "left": data.get("left", 0),
+    return {"live": live, "ready": bool(data), "names": with_names, "joined": data.get("joined", 0), "left": data.get("left", 0),
             "events": [{"t": e["t"], "at": e["at"], "n": e.get("n") if with_names else None}
                        for e in data.get("events") or []]}
 
@@ -92,6 +93,11 @@ def render() -> str:
 
 
 CSS = """
+.dr-live{display:inline-flex;align-items:center;gap:6px;margin-right:12px;color:var(--fg);font-weight:600}
+.dr-live::before{content:"";width:8px;height:8px;border-radius:50%;background:#2fbf7f;animation:dr-pulse 2s infinite}
+@keyframes dr-pulse{0%{box-shadow:0 0 0 0 #2fbf7f88}70%,100%{box-shadow:0 0 0 8px #2fbf7f00}}
+@media (prefers-reduced-motion:reduce){.dr-live::before{animation:none}}
+.dr-list[hidden]{display:none}
 .door{--dr-w1:#dfe9f6;--dr-w2:#c6d6ea;--dr-f1:#b58d63;--dr-f2:#9a744d;--dr-leafc:#3f9a68;--dr-pot:#d9773a;--dr-wood:#8a5a34;--dr-wood2:#74492a;--dr-trim:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .door{--dr-w1:#1c2b45;--dr-w2:#142036;--dr-f1:#3b2c26;--dr-f2:#2a1f1c;--dr-leafc:#2f7d57;--dr-pot:#c2632c;--dr-wood:#8f5b33;--dr-wood2:#6d4325;--dr-trim:#35496b}}
 :root[data-theme="dark"] .door{--dr-w1:#1c2b45;--dr-w2:#142036;--dr-f1:#3b2c26;--dr-f2:#2a1f1c;--dr-leafc:#2f7d57;--dr-pot:#c2632c;--dr-wood:#8f5b33;--dr-wood2:#6d4325;--dr-trim:#35496b}
@@ -146,7 +152,7 @@ SCRIPT = r"""<script>(function(){
 var d=document.getElementById('door');if(!d)return;
 var $=function(q){return d.querySelector(q);},scene=$('.dr-scene'),p=$('.dr-p'),list=$('.dr-list'),msg=$('.dr-msg'),stop=$('.dr-stop'),
     MS=['yan','fev','mar','apr','may','iyun','iyul','avg','sen','okt','noy','dek'],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,
-    ev=[],btns=[],queue=[],busy=false,run=0,paused=false,visible=false,anim=null;
+    ev=[],btns=[],queue=[],timer=0,busy=false,run=0,paused=false,visible=false,anim=null;
 var LOOK=[['#3b82d6','#2f6bb3','#26364f'],['#e0803a','#bf6728','#2c3a55'],['#2f9e78','#247d5f','#3a3550'],['#8a63c9','#6f4dab','#26364f'],['#d4567a','#b04263','#32415c'],['#e3b23c','#bf9229','#2c3a55']],
     HAIR=['#2b1d16','#4a2f20','#15151c','#6b4327'],SKIN=['#f0c3a0','#e0a982','#c98d66'];
 function hash(s){var h=7;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
@@ -166,11 +172,12 @@ function seen(v){try{if(v)localStorage.setItem('door-seen',v);return localStorag
 // Sahna o'zi aylanmaydi: faqat yangi kirgan va chiqqanlarni ko'rsatadi, keyin tinch turadi.
 function next(){if(queue.length)return play(queue.shift());
   busy=false;stop.hidden=true;scene.classList.remove('open');btns.forEach(function(b){b.setAttribute('aria-current','false');});
-  msg.textContent='Yangi odam kirsa yoki chiqsa, shu yerda ko\'rinadi. Oxirgisi: '+when(ev[0].at);}
-function play(i){
+  idle();}
+function idle(){if(!busy)msg.textContent=ev.length?'Yangi odam kirsa yoki chiqsa, shu yerda ko\'rinadi. Oxirgisi: '+when(ev[0].at):'Oxirgi 48 soatda harakat qayd etilmagan';}
+function play(e){
   busy=true;stop.hidden=false;msg.textContent='';
-  if(!seen()||ev[i].at>seen())seen(ev[i].at);
-  var id=++run,e=ev[i],join=e.t==='join',h=hash((e.n||'')+e.at),look=LOOK[h%LOOK.length];
+  if(!seen()||e.at>seen())seen(e.at);
+  var id=++run,i=ev.indexOf(e),join=e.t==='join',h=hash((e.n||'')+e.at),look=LOOK[h%LOOK.length];
   p.getAnimations().forEach(function(a){a.cancel();});
   btns.forEach(function(b,j){b.setAttribute('aria-current',j===i);});
   var b=btns[i];if(b)list.scrollTo({top:b.offsetTop-list.offsetTop-list.clientHeight/2+20,behavior:calm?'auto':'smooth'});
@@ -205,22 +212,41 @@ function sync(){if(anim&&anim.playState!=='finished'&&anim.playState!=='idle'){i
 stop.addEventListener('click',function(){paused=!paused;stop.setAttribute('aria-pressed',paused);
   stop.setAttribute('aria-label',paused?'Animatsiyani davom ettirish':"Animatsiyani to'xtatish");d.classList.toggle('stopped',paused);sync();});
 new IntersectionObserver(function(x){visible=x[0].isIntersecting;sync();},{threshold:.2}).observe(scene);
-fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(j){
-  ev=j.events||[];
-  if(!ev.length){msg.textContent=j.ready?"Oxirgi 48 soatda harakat qayd etilmagan":"Harakatlar keyingi yangilanishdan keyin chiqadi";list.remove();$('.dr-body').style.gridTemplateColumns='1fr';return;}
-  var s=$('.dr-sum');s.textContent='48 soatda: ';
+function key(e){return e.at+e.t+(e.n||'');}
+// Yangi ro'yxatni ekranga chiqaradi va oldin ko'rilmagan hodisalarni qaytaradi.
+function take(j){
+  var old={},nu=[],top=list.scrollTop,on=btns.findIndex(function(b){return b.getAttribute('aria-current')==='true';}),cur=ev[on];
+  ev.forEach(function(e){old[key(e)]=e;});
+  ev=(j.events||[]).map(function(e){var o=old[key(e)];if(!o)nu.push(e);return o||e;});
+  var s=$('.dr-sum');s.textContent='';
+  if(j.live){var lv=document.createElement('span');lv.className='dr-live';lv.textContent='Jonli';s.append(lv);}
+  s.append('48 soatda: ');
   [['up','+'+j.joined],['down','−'+j.left]].forEach(function(q,i){var b=document.createElement('b');b.className=q[0];b.textContent=q[1];
     if(i)s.append(' / ');s.append(b);});
-  ev.forEach(function(e,i){var li=document.createElement('li'),b=document.createElement('button'),ic=document.createElement('i'),n=document.createElement('span'),t=document.createElement('time');
-    b.type='button';b.className=e.t;ic.textContent=e.t==='join'?'+':'−';n.textContent=name(e);t.textContent=when(e.at);t.dateTime=e.at;
-    b.setAttribute('aria-label',name(e)+(e.t==='join'?' kirdi, ':' chiqib ketdi, ')+when(e.at,true));
-    b.append(ic,n,t);b.addEventListener('click',function(){if(paused)stop.click();queue=[];play(i);});li.append(b);list.append(li);btns.push(b);});
+  if(nu.length||btns.length!==ev.length){
+    list.textContent='';btns=[];
+    ev.forEach(function(e){var li=document.createElement('li'),b=document.createElement('button'),ic=document.createElement('i'),n=document.createElement('span'),t=document.createElement('time');
+      b.type='button';b.className=e.t;ic.textContent=e.t==='join'?'+':'−';n.textContent=name(e);t.textContent=when(e.at);t.dateTime=e.at;
+      b.setAttribute('aria-label',name(e)+(e.t==='join'?' kirdi, ':' chiqib ketdi, ')+when(e.at,true));b.setAttribute('aria-current',e===cur);
+      b.append(ic,n,t);b.addEventListener('click',function(){if(paused)stop.click();queue=[];play(e);});li.append(b);list.append(li);btns.push(b);});
+    list.scrollTop=top;}
+  list.hidden=!ev.length;$('.dr-body').style.gridTemplateColumns=ev.length?'':'1fr';
+  $('.dr-note').textContent=ev.length?"Oxirgi "+ev.length+" ta harakat, eng yangisidan boshlab. Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+
+    (j.names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi."):'';
+  return nu;
+}
+function load(){return fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.json();});}
+function later(){clearTimeout(timer);timer=setTimeout(function(){
+  if(document.hidden)return later();
+  load().then(function(j){if(!j.ready)return;take(j).reverse().forEach(function(e){queue.push(e);});queue=queue.slice(-10);sync();if(!queue.length)idle();})
+    .catch(function(){}).then(later);},8000);}
+load().then(function(j){
+  take(j);if(j.live)later();
+  if(!j.ready){msg.textContent="Harakatlar keyingi yangilanishdan keyin chiqadi";return;}
   // Shu brauzer oxirgi marta ko'rganidan keyingi harakatlar, eskisidan yangisiga (ko'pi bilan 10 ta). Birinchi ochilishda oxirgi 2 tasi.
   var last=seen(),fresh=last?ev.filter(function(e){return e.at>last;}).length:Math.min(2,ev.length);
-  for(var q=Math.min(fresh,10)-1;q>=0;q--)queue.push(q);
-  if(!queue.length)next();else msg.textContent='';
-  $('.dr-note').textContent="Oxirgi "+ev.length+" ta harakat, eng yangisidan boshlab. Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+
-    (j.names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi.");
+  queue=ev.slice(0,Math.min(fresh,10)).reverse();
+  if(!queue.length)idle();else msg.textContent='';
   sync();
 }).catch(function(){msg.textContent="Harakatlarni yuklab bo'lmadi. Sahifani yangilang.";});
 })();</script>"""

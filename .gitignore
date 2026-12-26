@@ -12,3 +12,5 @@ result.json
 *.session
 *.session-journal
 admin_stats*.json
+node_modules/
+.wrangler/

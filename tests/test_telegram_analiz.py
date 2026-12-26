@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import re
 import os
@@ -312,6 +313,153 @@ class DoorTests(unittest.TestCase):
         self.assertIsNone(display_name(N(deleted=True, username=None)))
 
 
+class LiveTests(unittest.TestCase):
+    KEY = "tg:junior_academy:admin_lock"
+
+    def setUp(self):
+        from telegram_analiz.history import HistoryStore
+        self.redis = FakeRedis()
+        self.store = HistoryStore("https://x", "t", opener=self.redis)
+
+    def test_lock_has_one_owner(self):
+        from telegram_analiz.live import Lock, LockLost
+        now = [0.0]
+        a, b = (Lock(self.store, self.KEY, clock=lambda: now[0]) for _ in range(2))
+        self.assertTrue(a.acquire())
+        self.assertFalse(b.acquire())
+        b.release()  # birovning qulfini ochib bo'lmaydi
+        a.renew()
+        self.redis.data[self.KEY] = "boshqa"
+        with self.assertRaises(LockLost):
+            a.renew()
+        a.release()
+        self.assertEqual(self.redis.data[self.KEY], "boshqa")
+
+    def test_lock_survives_short_outage_only(self):
+        from telegram_analiz.live import LOCK_SAFE, LOCK_TTL, RENEW, Lock, LockLost
+        self.assertLess(LOCK_SAFE + RENEW, LOCK_TTL + 1)
+        now = [0.0]
+        lock = Lock(self.store, self.KEY, clock=lambda: now[0])
+        self.assertTrue(lock.acquire())
+
+        def down(*_):
+            raise OSError("tarmoq")
+        self.store._command = down
+        now[0] = 30
+        lock.renew()
+        now[0] = LOCK_SAFE + 1
+        with self.assertRaises(LockLost):
+            lock.renew()
+
+    def test_vercel_does_not_connect_while_live_holds_the_lock(self):
+        from telegram_analiz.live import Lock
+        from telegram_analiz.history import HistoryStore
+        mod = _load_api()
+        calls = []
+        mod.fetch_admin = lambda channel: calls.append(channel)
+        mod.admin_configured = lambda env=None: True
+        saved = mod.history.store_from_env
+        mod.history.store_from_env = lambda env=None: HistoryStore("https://x", "t", opener=self.redis)
+        try:
+            self.assertTrue(Lock(self.store, self.KEY).acquire())
+            mod.admin_data("junior_ITacademy", 9e9)
+        finally:
+            mod.history.store_from_env = saved
+        self.assertEqual(calls, [])
+
+
+@unittest.skipUnless(importlib.util.find_spec("telethon"), "telethon o'rnatilmagan")
+class LiveLinkTests(unittest.TestCase):
+    KEY = LiveTests.KEY
+
+    def link(self, client, sessions):
+        from telegram_analiz import live
+        from telegram_analiz.history import HistoryStore
+        self.redis = FakeRedis()
+        for name, value in (("POLL", 0.02), ("RETRY", 0.02), ("RENEW", 0.02)):
+            self.addCleanup(setattr, live, name, getattr(live, name))
+            setattr(live, name, value)
+        store = HistoryStore("https://x", "t", opener=self.redis)
+        return live.LiveLink(store, self.KEY, "junior_ITacademy", "@k", False, 1, "hash", lambda: sessions[0],
+                             make_client=lambda *a: client)
+
+    def wait(self, check):
+        import time
+        end = time.time() + 5
+        while not check():
+            self.assertLess(time.time(), end, "kutilgan holat kelmadi")
+            time.sleep(0.01)
+
+    class Client:
+        def __init__(self, authorized=True):
+            self.events, self.asked, self.authorized, self.connected = [], [], authorized, False
+
+        async def connect(self):
+            self.connected = True
+
+        async def is_user_authorized(self):
+            return self.authorized
+
+        async def get_input_entity(self, ref):
+            return ref
+
+        async def disconnect(self):
+            self.connected = False
+
+        async def iter_admin_log(self, entity, min_id=0, **_):
+            self.asked.append(min_id)
+            for ev in [e for e in self.events if e.id > min_id]:
+                yield ev
+
+    @staticmethod
+    def event(i, joined=True, hours=0):
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace as N
+        from telethon import types
+        action = types.ChannelAdminLogEventActionParticipantJoin() if joined else types.ChannelAdminLogEventActionParticipantLeave()
+        return N(id=i, user_id=i, original=N(action=action), user=N(username=f"u{i}"),
+                 date=datetime.now(timezone.utc) - timedelta(hours=hours))
+
+    def test_new_member_appears_and_lock_is_released(self):
+        client = self.Client()
+        client.events = [self.event(1, hours=50), self.event(2, joined=False, hours=1)]
+        link = self.link(client, ["s1"])
+        link.start()
+        self.wait(lambda: link.ready)
+        self.assertEqual([e["n"] for e in link.scene()["events"]], ["@u2"])  # 48 soatdan eskisi yo'q
+        client.events.append(self.event(3))
+        self.wait(lambda: link.scene()["joined"] == 1)
+        scene = link.scene()
+        self.assertEqual((scene["joined"], scene["left"], scene["events"][0]["n"]), (1, 1, "@u3"))
+        self.assertIn(2, client.asked)  # faqat yangi hodisalar so'raladi
+        self.assertIn(self.KEY, self.redis.data)
+        link.stop()
+        self.assertFalse(client.connected)
+        self.assertNotIn(self.KEY, self.redis.data)
+
+    def test_disconnects_when_lock_is_taken(self):
+        client = self.Client()
+        link = self.link(client, ["s1"])
+        link.start()
+        self.wait(lambda: link.ready)
+        self.redis.data[self.KEY] = "vercel"
+        self.wait(lambda: not link.ready and not client.connected)
+        self.assertEqual(self.redis.data[self.KEY], "vercel")
+        link.stop()
+
+    def test_bad_session_is_reported_and_not_hammered(self):
+        from telegram_analiz import live
+        client = self.Client(authorized=False)
+        link = self.link(client, ["s1"])
+        link.start()
+        self.wait(lambda: link.error)
+        self.assertIn("sessiyasi yaroqsiz", link.error)
+        self.wait(lambda: self.KEY not in self.redis.data)
+        with self.assertRaises(live.ExportError):
+            link.fetch(1)
+        link.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -603,6 +751,11 @@ class FakeRedis:
             h = self.data.setdefault(cmd[1], {})
             h[cmd[2]] = str(int(h.get(cmd[2], 0)) + int(cmd[3]))
             result = int(h[cmd[2]])
+        elif cmd[0] == "EVAL":  # live.Lock: faqat egasi yangilaydi yoki o'chiradi
+            mine = self.data.get(cmd[3]) == cmd[4]
+            if mine and "'del'" in cmd[1]:
+                del self.data[cmd[3]]
+            result = int(mine)
         elif cmd[0] == "DEL":
             result = int(self.data.pop(cmd[1], None) is not None)
         else:
@@ -925,14 +1078,14 @@ class AudienceTests(unittest.TestCase):
 
         class Client:
             def iter_admin_log(self, entity, **kw):
-                assert kw == {"join": True, "leave": True, "invite": True}
+                assert kw == {"min_id": 0, "join": True, "leave": True, "invite": True}
                 evs = [types.ChannelAdminLogEventActionParticipantJoin(),
                        types.ChannelAdminLogEventActionParticipantLeave(),
                        types.ChannelAdminLogEventActionChangeTitle(prev_value="a", new_value="b")]
 
                 async def gen():
                     for i, a in enumerate(evs):
-                        yield SimpleNamespace(original=SimpleNamespace(action=a), user_id=100 + i,
+                        yield SimpleNamespace(id=i, original=SimpleNamespace(action=a), user_id=100 + i,
                                               date=datetime(2026, 11, 11, 10, i, tzinfo=timezone.utc))
                 return gen()
         events = asyncio.run(_member_events(Client(), None, "k"))

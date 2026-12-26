@@ -36,9 +36,11 @@ def handle(query: dict[str, list[str]], cookie_header: str) -> tuple[int, dict, 
         morsel = SimpleCookie(cookie_header).get(door.COOKIE)
     except CookieError:
         morsel = None
-    base = history.store_from_env()
-    data = history.JSONStore(base).get(door.storage_key(history.CHANNEL)) if base else None
-    return 200, door.public_view(data, door.allowed(morsel.value if morsel else "", login_key)), {}
+    data = door.LIVE() if door.LIVE else None
+    if data is None:
+        base = history.store_from_env()
+        data = history.JSONStore(base).get(door.storage_key(history.CHANNEL)) if base else None
+    return 200, door.public_view(data, door.allowed(morsel.value if morsel else "", login_key), door.LIVE is not None), {}
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
