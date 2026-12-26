@@ -283,8 +283,11 @@ function key(e){return e.at+e.t+(e.n||'');}
 // Yangi ro'yxatni ekranga chiqaradi va oldin ko'rilmagan hodisalarni qaytaradi.
 function take(j){
   var old={},nu=[],top=list.scrollTop,on=btns.findIndex(function(b){return b.getAttribute('aria-current')==='true';}),cur=ev[on];
-  ev.forEach(function(e){old[key(e)]=e;});
-  ev=(j.events||[]).map(function(e){var o=old[key(e)];if(!o)nu.push(e);return o||e;});
+  var now={},used=new Set();(j.events||[]).forEach(function(e){now[key(e)]=1;});ev.forEach(function(e){old[key(e)]=e;});
+  var gone=ev.filter(function(e){return !now[key(e)];});
+  ev=(j.events||[]).map(function(e){var o=old[key(e)]||gone.find(function(x){return x.t===e.t&&!used.has(x)&&Math.abs(Date.parse(x.at)-Date.parse(e.at))<4000;});
+    // Bot va jurnal bitta odamni 1–2 soniya farq bilan yozishi mumkin: u ikkinchi marta o'ynatilmaydi.
+    if(o&&!used.has(o)){used.add(o);return o;}nu.push(e);return e;});
   var s=$('.dr-sum');s.textContent='';
   if(j.live){var lv=document.createElement('span');lv.className='dr-live';lv.textContent='Jonli';s.append(lv);}
   J=j.joined;L=j.left;s.append('24 soatda: ');
@@ -303,7 +306,7 @@ function take(j){
 }
 function load(){return fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;socket=r.headers.get('X-Live')==='1';return r.json();});}
 function pull(){return load().then(function(j){if(!j.ready)return;ready=true;var had=queue.length;take(j).reverse().forEach(function(e){queue.push(e);});queue=queue.slice(-10);
-  if(!busy){sc[mode].base();idle();}if(queue.length>had)sync();});}
+  if(!busy){sc[mode].base();idle();}if(queue.length>had)sync();if(j.live&&ev.length)JR.need(Date.parse(ev[0].at)/1000);});}
 // Bot kanalga ulangan bo'lsa, yangi hodisalar bor-yo'qligi 15 soniyada bir so'raladi (sahifa ko'rinib turganda).
 // Sayt Cloudflare Worker orqali ochilgan bo'lsa, so'rash o'rniga undan signal kutiladi; aloqa uzilsa, so'rashga qaytadi.
 var socket=false,ws=null;

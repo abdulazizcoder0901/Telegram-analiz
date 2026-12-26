@@ -1,4 +1,5 @@
 import json
+import time
 import re
 import os
 from urllib.parse import parse_qs, urlparse
@@ -436,7 +437,7 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertNotIn("<h2>Tavsiyalar</h2>", main_part)
         self.assertIn("<h2>Tavsiyalar</h2>", tips_part)
         self.assertEqual(self.mod.run({"channel": ["a b"]})[0], 400)
-        self.assertEqual(self.mod.slot_start(1200 * 5 + 7), 1200 * 5)
+        self.assertEqual(self.mod.slot_start(600 * 5 + 7), 600 * 5)
 
     def test_period_picker_sends_only_the_active_period(self):
         def sent(query):
@@ -495,7 +496,7 @@ class VercelFunctionTests(unittest.TestCase):
         self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] = v - 5
         self.mod.run({"preset": ["14"], "v": [str(v)]})
         self.assertGreater(len(self.calls), n)
-        # yangi 20 daqiqalik oraliq boshlansa — qayta yig'iladi
+        # yangi 10 daqiqalik oraliq boshlansa — qayta yig'iladi
         n = len(self.calls)
         self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] -= 1300
         self.mod.run({"preset": ["14"]})
@@ -1093,7 +1094,10 @@ class AdminLockTests(unittest.TestCase):
             # "Yangilash": yangi ma'lumot kerak, lekin qulf hali band → ulanmaydi, umumiy nusxa ishlatiladi
             status, _, _, _ = b.run({"month": ["2026-10"], "refresh": ["1"]})
             self.assertEqual((status, calls["n"]), (302, 1))
-            fake.data.pop("tg:junior_academy:admin_lock")  # 90 soniya o'tdi
+            b._ADMIN.clear()
+            _, _, _, headers = b.run({"month": ["2026-10"], "v": [str(int(time.time()) + 5)]})
+            self.assertEqual((headers["Cache-Control"], calls["n"]), ("no-store", 1))  # eski nusxa CDN'da qolmaydi
+            fake.data.pop("tg:junior_academy:admin_lock")  # kutish vaqti o'tdi
             b._ADMIN.clear()
             b.run({"month": ["2026-10"], "refresh": ["2"]})
             self.assertEqual(calls["n"], 2)

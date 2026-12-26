@@ -55,7 +55,7 @@ TITLE = "Junior: Telegram"
 MAX_POSTS = 2500
 TIME_BUDGET = 40  # soniya; Vercel funksiyasi 60 soniyada to'xtatiladi
 ADMIN_TIMEOUT = 25  # Telegram admin statistikasi (postlar bilan parallel)
-SLOT = 1200  # ma'lumot har 20 daqiqada (:00, :20, :40) yangilanadi
+SLOT = 600  # ma'lumot har 10 daqiqada (:00, :10, :20 …) yangilanadi
 ACTION = "/api/analyze"
 
 # (kanal, tz) → {"fetched": epoch, "posts": {id: Message}, "info": dict, "complete": bool}
@@ -119,6 +119,7 @@ def posts_entry(raw: dict, tz, fetched: float) -> dict:
 
 
 ADMIN_LOCK_SECONDS = 90  # shu vaqt ichida Telegram'ga faqat bitta nusxa ulanadi
+ADMIN_REST_SECONDS = 45  # muvaffaqiyatli o'qishdan keyin keyingi ulanishgacha kamida shuncha kutiladi
 
 
 def admin_data(channel: str, min_fetched: float) -> dict | None:
@@ -178,6 +179,11 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
                     except Exception as exc:  # noqa: BLE001
                         print(f"[door] yozib bo'lmadi: {type(exc).__name__}", flush=True)
                 data_at, fetch_error, new_events = now, None, True
+                if store:
+                    try:  # ulanish yopildi: yangi obunachi kelsa, 90 soniya kutib o'tirilmaydi
+                        store._command("SET", lock_key, str(int(now)), "EX", str(ADMIN_REST_SECONDS))
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[admin] qulf qisqartirilmadi: {type(exc).__name__}", flush=True)
                 fresh = admin_stats.daily_series(raw)
                 if store:
                     try:
@@ -433,7 +439,7 @@ def slot_start(ts: float) -> float:
 def collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: float, deadline: float) -> dict:
     """Postlarni ``since`` sanasigacha yig'adi; keshdagi postlardan davom etadi.
 
-    Kesh ``min_fetched`` dan oldin olingan bo'lsa (yangi 20 daqiqalik oraliq boshlangan yoki
+    Kesh ``min_fetched`` dan oldin olingan bo'lsa (yangi 10 daqiqalik oraliq boshlangan yoki
     "Yangilash" bosilgan), hammasi Telegram'dan qaytadan yig'iladi. Parallel so'rovlar navbat bilan
     yig'adi: aks holda biri qo'shgan postlarni ikkinchisi "yangisi yo'q — tarix tugadi" deb tushunadi.
     """
@@ -600,8 +606,11 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     }
     fetched = entry["fetched"]
     next_update = slot_start(now) + SLOT
-    # CDN sahifani faqat joriy 20 daqiqalik oraliq oxirigacha saqlaydi.
-    cache_headers = {"Cache-Control": f"public, max-age=0, s-maxage={max(1, int(next_update - now))}"}
+    # CDN sahifani faqat joriy 10 daqiqalik oraliq oxirigacha saqlaydi. Telegram qulfi band bo'lib, so'ralganidan
+    # eski nusxa chiqqan bo'lsa, umuman saqlanmaydi: sahifa birozdan keyin qayta so'raydi.
+    behind = admin_entry is not None and admin_entry["fetched"] < min_fetched
+    cache_headers = {"Cache-Control": "no-store" if behind
+                     else f"public, max-age=0, s-maxage={max(1, int(next_update - now))}"}
     result["data"] = {"fetched_at": int(fetched), "next_update": int(next_update)}
     followers_html, followers = followers_section(admin_entry, start, end, tz, channel, today,
                                                  views_ratio(entry["posts"].values(), today))

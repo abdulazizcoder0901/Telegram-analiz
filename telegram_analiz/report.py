@@ -546,12 +546,12 @@ var url=new URL(location.href),v=+(url.searchParams.get('v')||0);
 if(v)setV(v);
 // "Yangilash" boshqa sahifada bosilgan bo'lsa, eski (keshdagi) sahifani yangisiga almashtiramiz.
 var lastV=getV();
-if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-1200){url.searchParams.set('v',lastV);JR.after(function(){JR.go(url.toString());},0);}
+if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-600){url.searchParams.set('v',lastV);JR.after(function(){JR.go(url.toString());},0);}
 var r=document.getElementById('tb-refresh');
 if(r)r.addEventListener('click',function(e){if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();
   if(r.getAttribute('aria-busy')==='true')return;var u=new URL(r.href,location.href),t=r.lastChild;u.searchParams.set('refresh',Date.now());
   r.setAttribute('aria-busy','true');t.textContent=' Yangilanmoqda…';JR.go(u.toString()).then(function(ok){if(ok===false&&r.isConnected){r.removeAttribute('aria-busy');t.textContent=' Yangilash';}});});
-// Har 20 daqiqada (keyingi yangilanish vaqtida) ma'lumotni o'zi, sahifani ochib-yopmasdan yangilaydi.
+// Har 10 daqiqada (keyingi yangilanish vaqtida) ma'lumotni o'zi, sahifani ochib-yopmasdan yangilaydi.
 function reload(){var u=new URL(location.href);u.searchParams.delete('v');u.searchParams.delete('refresh');
   if(JR.busy())return JR.after(reload,30000);
   JR.go(u.toString(),{auto:true}).then(function(ok){if(ok===false)JR.after(reload,60000);});}
@@ -1310,13 +1310,15 @@ function every(f,ms){var i=setInterval(f,ms);off.push(function(){clearInterval(i
 function after(f,ms){var i=setTimeout(f,ms);off.push(function(){clearTimeout(i);});}
 function ver(x){var m=x.querySelector('meta[name=jr-ver]');return m&&m.content;}
 function toast(t){var b=document.createElement('div');b.className='jr-toast';b.setAttribute('role','status');b.textContent=t;document.body.append(b);setTimeout(function(){b.remove();},5000);}
-function busyNow(){return !!document.querySelector('dialog[open],.dp.open,.tp.open,details#plan-edit[open],#plan-edit details[open]');}
+// Odam biror narsa bilan band bo'lsa, avtomatik yangilanish kutadi: oyna ochiq yoki planga saqlanmagan narsa yozilgan.
+var dirty=false;addEventListener('input',function(e){if(e.target.closest&&e.target.closest('#plan-edit'))dirty=true;},true);
+function busyNow(){var a=document.activeElement;return dirty||!!document.querySelector('dialog[open],.dp.open,.tp.open')||!!(a&&a.matches('input,select,textarea')&&a.closest('#plan-edit'));}
 function run(list,keep){list.forEach(function(s){if(s.type||(keep&&s.hasAttribute('data-once')))return;
   var n=document.createElement('script');n.textContent=s.textContent;if(s.isConnected&&s.ownerDocument===document){s.replaceWith(n);}else{document.body.append(n);n.remove();}});}
 function swap(doc,url){
   var main=document.querySelector('main'),nm=document.importNode(doc.querySelector('main'),true),door=document.getElementById('door'),nd=nm.querySelector('#door'),
       open=[].map.call(document.querySelectorAll('details'),function(x){return x.open;}),y=scrollY,id=(document.activeElement||{}).id;
-  off.forEach(function(f){f();});off=[];
+  off.forEach(function(f){f();});off=[];dirty=false;
   if(door&&nd){['net','goal','at','posts'].forEach(function(k){door.dataset[k]=nd.dataset[k];});nd.replaceWith(door);}
   main.replaceWith(nm);document.title=doc.title;
   nm.querySelectorAll('details').forEach(function(x,i){if(open[i])x.open=true;});
@@ -1335,8 +1337,17 @@ function go(href,o){
     if(o.auto&&busyNow())return false;
     if(o.push)history.pushState(null,'',to);swap(doc,to);root.classList.remove('jr-busy');return true;});})
   .catch(function(){if(my!==seq)return;root.classList.remove('jr-busy');if(o.push)location.href=u.href;else if(!o.auto)toast("Yangilab bo'lmadi. Hozircha oldingi ma'lumot turibdi.");return false;});}
+// Kimdir kirdi yoki chiqdi: raqam va grafiklar ham shu vaqtdan yangi ma'lumot bilan almashadi (ko'pi bilan daqiqada bir marta).
+var last=0,wt=0,want=0;
+function need(at){
+  want=Math.max(want,at||0);clearTimeout(wt);
+  var door=document.getElementById('door'),have=door&&door.dataset.at?Date.parse(door.dataset.at)/1000:0;
+  if(!have||have>=want)return;
+  wt=setTimeout(function(){if(document.hidden||busyNow()||root.classList.contains('jr-busy')){wt=setTimeout(need,4000);return;}
+    last=Date.now();var u=new URL(location.href);u.searchParams.delete('refresh');u.searchParams.set('v',Math.ceil(want));
+    go(u.toString(),{auto:true}).then(function(){need();});},Math.max(1500,last+60000-Date.now()));}
 addEventListener('popstate',function(){if(location.pathname+location.search!==cur)go(location.href);});
-return {on:on,every:every,after:after,go:go,busy:busyNow};
+return {on:on,every:every,after:after,go:go,busy:busyNow,need:need};
 })();</script>"""
 
 
