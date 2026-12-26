@@ -60,7 +60,7 @@ Sayt ochilganda (`/`) to'g'ridan-to'g'ri **@junior_ITacademy** dashboardi chiqad
 (`telegram_analiz/history.py` dagi `CHANNEL`; bazadagi tarix eski nom `junior_academy` kalitlarida qoladi). Boshqa kanal: `/api/analyze?channel=@kanal&limit=300&tz=+5`,
 JSON uchun `&format=json`.
 Tepada panel: Bugun / Kecha / 7 / 14 / 30 kun / Shu oy / O'tgan oy / "O'tgan oyda shu sana" tugmalari,
-oy tanlash, sanalar oralig'i, post turi va **↻ Yangilash**. Ko'rsatkichlar solishtirish davriga nisbatan
+oy va sanalar oralig'i bitta davr tugmasida (oylar + kalendar), post turi va **↻ Yangilash**. Ko'rsatkichlar solishtirish davriga nisbatan
 ↑/↓ bilan chiqadi (shu oy → o'tgan oy, oy → oldingi oy, N kun → oldingi N kun).
 URL parametrlari: `preset=7|14|30|today|yesterday|this_month|last_month|all`, `month=2026-10`,
 `from=2026-10-01&to=2026-10-15`, `type=photo`, `refresh=1`.

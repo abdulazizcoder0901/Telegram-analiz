@@ -1,4 +1,5 @@
 import json
+import re
 import os
 from urllib.parse import parse_qs, urlparse
 import tempfile
@@ -198,6 +199,10 @@ class VercelFunctionTests(unittest.TestCase):
                       "O'tgan oyda shu sana", "Oyni tanlang", "Ko'rsatish"):
             self.assertIn(label, text)
         self.assertEqual(body.count("class='pill on'"), 0)  # "all" tugmalar orasida yo'q
+        # Oy va sana oralig'i bitta tugma ichida; alohida maydonlar yo'q
+        self.assertEqual(body.count("id='dp-btn'"), 1)
+        self.assertNotIn("type='date'", body)
+        self.assertNotIn("<select id='t-month'", body)
         self.assertNotIn("<h1>Test Academy", body)
         # "Asosiy" va "Tavsiyalar" bo'limlari; tavsiyalar asosiy qismda takrorlanmaydi
         self.assertIn("id='tab-main'", body)
@@ -208,6 +213,24 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertIn("<h2>Tavsiyalar</h2>", tips_part)
         self.assertEqual(self.mod.run({"channel": ["a b"]})[0], 400)
         self.assertEqual(self.mod.slot_start(1200 * 5 + 7), 1200 * 5)
+
+    def test_period_picker_sends_only_the_active_period(self):
+        def sent(query):
+            body = self.mod.run(query)[2]
+            fields = re.findall(r"<input type='hidden' id='t-(\w+)' name='\w+' value='([^']*)'( disabled)?>", body)
+            self.assertEqual([f[0] for f in fields], ["preset", "month", "from", "to"])
+            return {k: v for k, v, off in fields if not off}, re.search(r"class='dp-label'>([^<]*)", body)[1]
+        self.assertEqual(sent({"month": ["2026-10"]}), ({"month": "2026-10"}, "2026 oktabr"))
+        self.assertEqual(sent({"from": ["2026-10-01"], "to": ["2026-10-03"]})[0],
+                         {"from": "2026-10-01", "to": "2026-10-03"})
+        self.assertEqual(sent({"preset": ["7"]})[0], {"preset": "7"})
+
+    def test_bar_labels_do_not_overlap(self):
+        from telegram_analiz.report import _svg_bars
+        for n in (7, 16, 24, 31, 60):
+            svg = _svg_bars([f"{i % 28 + 1:02d}.12" for i in range(n)], [1.0] * n)
+            xs = [float(x) for x in re.findall(r'<text x="([\d.]+)"', svg)]
+            self.assertGreaterEqual(min(b - a for a, b in zip(xs, xs[1:])), 34, n)
 
     def test_json_and_cache(self):
         status, _, body, _ = self.mod.run({"from": ["2026-10-01"], "to": ["2026-10-03"], "format": ["json"]})

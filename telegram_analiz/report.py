@@ -144,7 +144,8 @@ def _svg_bars(labels: list[str], values: list[float], height: int = 180, fmt=_n,
     pad_top, pad_bottom = 18, 22
     inner = height - pad_top - pad_bottom
     parts = [f'<svg viewBox="-16 0 {width + 32} {height}" class="chart" role="img">']
-    step = 1 if n <= 24 else -(-n // 10)  # ko'p ustunda har k-chi yozuv
+    label_w = max(len(str(lab)) for lab in labels) * 5.8 + 8
+    step = max(1 if n <= 24 else -(-n // 10), int(-(-label_w // bw)))  # yozuvlar ustma-ust tushmasin
     for i, (lab, v) in enumerate(zip(labels, values)):
         h = inner * v / mx
         x = i * bw + (bw - bar_w) / 2
@@ -241,14 +242,51 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .pill.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .pill.shift{border-style:dashed;color:var(--muted);grid-column:span 2}
 .pill.off{opacity:.45;pointer-events:none}
-.tb-row{display:grid;grid-template-columns:minmax(150px,1.3fr) minmax(130px,1fr) auto minmax(130px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:center}
-.tb-row select,.tb-row input{font:500 15px var(--font-body);padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);width:100%;min-width:0}
-.tb-row .dash{color:var(--muted)}
-.tb-row button{font:600 15px var(--font-body);padding:10px 22px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);cursor:pointer}
-.tb-row button:hover{border-color:var(--accent)}.tb-row button[disabled]{opacity:.6;cursor:progress}
+.tb-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.tb-row select,.dp-btn{font:500 15px/1.4 var(--font-body);min-height:44px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg)}
+.tb-row select{flex:0 1 220px;min-width:0}.tb-row select:hover,.dp-btn:hover{border-color:var(--accent)}
+.dp{position:relative;flex:0 1 320px;min-width:0}
+.dp-btn{display:flex;align-items:center;gap:10px;width:100%;cursor:pointer;text-align:left;transition:border-color .15s}
+.dp-btn svg{flex:0 0 auto;color:var(--accent)}.dp-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.dp-btn.on,.dp.open .dp-btn{border-color:var(--accent)}
+.dp-caret{width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .22s ease}
+.dp.open .dp-caret{transform:translateY(2px) rotate(225deg)}
+.dp-pop{position:absolute;z-index:20;top:calc(100% + 8px);left:0;width:600px;max-width:calc(100vw - 32px);padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card);
+box-shadow:0 24px 60px -20px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translateY(-8px) scale(.985);transform-origin:20% 0;transition:opacity .18s ease,transform .22s cubic-bezier(.2,.8,.2,1),visibility 0s .22s}
+.dp.open .dp-pop{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+.dp-cols{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px}.dp-main{border-left:1px solid var(--line);padding-left:20px;min-width:0}
+.dp h3{font-size:12px;font-weight:600;color:var(--muted);margin:0 0 8px}
+.dp-pop button{font:500 14px var(--font-body);border:0;background:none;color:var(--fg);cursor:pointer;border-radius:8px;padding:0}
+.dp-pop button:disabled{color:var(--muted);opacity:.4;cursor:default}
+.dp-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.dp-nav b{font-size:15px}
+.dp-nav button{width:36px;height:36px;font-size:20px;line-height:1}
+@media (hover:hover){.dp-nav button:not(:disabled):hover,.dp-months button:not(:disabled):not(.on):hover{background:var(--chip)}
+.dp-days button:not(:disabled):not(.s):not(.e):hover b{box-shadow:inset 0 0 0 1px var(--accent)}}
+.dp-months{display:grid;grid-template-columns:1fr 1fr;gap:4px}.dp-months button{height:38px;transition:background .15s}
+.dp-months .on,.dp-days .s b,.dp-days .e b{background:var(--accent);color:var(--on-accent)}
+.dp-week,.dp-days{display:grid;grid-template-columns:repeat(7,1fr);row-gap:2px;text-align:center}
+.dp-week{font-size:12px;color:var(--muted);margin-bottom:4px}
+.dp-days{min-height:238px;align-content:start}
+.dp-pop .dp-days button{height:38px;border-radius:0;font-variant-numeric:tabular-nums}
+.dp-days b{display:grid;place-items:center;width:38px;max-width:100%;height:38px;margin:auto;border-radius:10px;font-weight:500;transition:background .12s,color .12s}
+.dp-days .now b{font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.dp-days .in{background:var(--chip)}.dp-days .s{background:linear-gradient(90deg,transparent 50%,var(--chip) 50%)}
+.dp-days .e{background:linear-gradient(90deg,var(--chip) 50%,transparent 50%)}.dp-days .s.e{background:none}
+.dp-days.l{animation:dp-l .2s ease}.dp-days.r{animation:dp-r .2s ease}
+@keyframes dp-l{from{opacity:0;transform:translateX(-14px)}}@keyframes dp-r{from{opacity:0;transform:translateX(14px)}}
+.dp-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.dp-sum{font-size:14px;font-variant-numeric:tabular-nums}
+.dp-pop .dp-go{flex:0 0 auto;font-weight:600;font-size:15px;min-height:42px;padding:0 22px;border-radius:10px;background:var(--accent);color:var(--on-accent)}
+.loading::before{content:"";position:fixed;z-index:30;top:env(safe-area-inset-top,0px);left:0;height:3px;width:40%;background:var(--accent);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+main>*:not(.tb){transition:opacity .2s}.loading main>*:not(.tb){opacity:.45;pointer-events:none}
 .tb select:focus-visible,.tb input:focus-visible,.tb button:focus-visible,.pill:focus-visible,.btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tb-warn{margin:0;font-size:13px;color:var(--warn)}
-@media (max-width:760px){.tb-row{grid-template-columns:1fr 1fr}.tb-row .dash{display:none}.tb-row .wide{grid-column:1/-1}.pill.shift{grid-column:1/-1}}
+@media (max-width:760px){.pill.shift{grid-column:1/-1}.dp,.tb-row select{flex:1 1 100%}.dp-pop{width:100%;max-width:none;padding:14px}
+.dp-cols{grid-template-columns:minmax(0,1fr);gap:10px}.dp-main{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:10px}
+.dp-months{grid-template-columns:repeat(4,1fr)}.dp-pop .dp-months button{height:36px;font-size:13.5px}.dp h3{margin-bottom:2px}.dp-nav{margin-bottom:4px}
+.dp-days{min-height:226px}.dp-pop .dp-days button,.dp-days b{height:36px}.dp-foot{margin-top:8px;padding-top:10px}}
+@media (prefers-reduced-motion:reduce){.dp *,.dp-pop,main>*{animation:none!important;transition:none!important}}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 4px}
 .tabs [role=tab]{font:600 15px var(--font-body);padding:10px 16px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .tabs [role=tab]:hover{color:var(--fg)}
@@ -327,6 +365,12 @@ border:1px solid var(--line);border-radius:14px;background:var(--card);color:var
 """
 
 
+_WEEK_SHORT = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"]
+_CAL_ICON = ("<svg viewBox='0 0 20 20' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.6' "
+             "stroke-linecap='round' aria-hidden='true'><rect x='3' y='4.5' width='14' height='12.5' rx='2.5'/>"
+             "<path d='M3 8.5h14M7 2.8v3M13 2.8v3'/></svg>")
+
+
 def render_toolbar(
     *,
     title: str,
@@ -345,7 +389,7 @@ def render_toolbar(
     """Yandex Direct dashboardidagi kabi panel: sarlavha, holat qatori, tayyor davrlar, sana/oy/tur."""
     from urllib.parse import urlencode
 
-    from .filters import PRESETS, shift_month
+    from .filters import PRESETS, format_range, shift_month
 
     esc = html.escape
 
@@ -369,41 +413,112 @@ def render_toolbar(
         pills.append("<span class='pill shift off'>← O'tgan oyda shu sana</span>")
 
     current_month = f"{filters.month[0]}-{filters.month[1]:02d}" if filters.month else ""
-    month_opts = "<option value=''>Oyni tanlang</option>" + "".join(
-        f"<option value='{v}'{' selected' if v == current_month else ''}>{esc(label)}</option>" for v, label in months
-    )
+    period_label = dict(months).get(current_month) or format_range(start, end, today)
+    period_label = period_label[:1].upper() + period_label[1:]
     selected_type = filters.types[0] if filters.types else "all"
     type_opts = f"<option value='all'{' selected' if selected_type == 'all' else ''}>Barcha turlar</option>" + "".join(
         f"<option value='{esc(k)}'{' selected' if k == selected_type else ''}>{esc(label)} ({n})</option>"
         for k, label, n in type_options
     )
     hidden = "".join(f"<input type='hidden' name='{esc(k)}' value='{esc(v)}'>" for k, v in base.items())
-    if filters.preset:
-        hidden += f"<input type='hidden' name='preset' value='{esc(filters.preset)}' id='t-preset'>"
+    # Davr bitta joyda tanlanadi: preset, oy yoki sana oralig'i — faqat faol bittasi yuboriladi.
+    period = {"preset": filters.preset or "", "month": current_month,
+              "from": filters.date_from or "", "to": filters.date_to or ""}
+    hidden += "".join(f"<input type='hidden' id='t-{k}' name='{k}' value='{esc(str(v))}'{'' if v else ' disabled'}>"
+                      for k, v in period.items())
+    picked = " on" if not filters.preset and filters.active and (start or end) else ""
     form = (
         f"<form id='tb-form' class='tb-row' method='get' action='{esc(action)}'>{hidden}"
-        f"<select id='t-month' name='month' aria-label='Oy' class='wide'>{month_opts}</select>"
-        f"<input id='t-from' type='date' name='from' value='{start or ''}' aria-label='Boshlanish sanasi'>"
-        "<span class='dash'>—</span>"
-        f"<input id='t-to' type='date' name='to' value='{end or ''}' aria-label='Tugash sanasi'>"
-        f"<select id='t-type' name='type' aria-label='Post turi'>{type_opts}</select>"
-        "<button type='submit'>Ko'rsatish</button></form>"
+        f"<div class='dp' data-today='{today}' data-min='{months[-1][0] if months else ''}' "
+        f"data-start='{start or ''}' data-end='{end or ''}' data-month='{current_month}'>"
+        f"<button type='button' id='dp-btn' class='dp-btn{picked}' aria-expanded='false' aria-controls='dp-pop'>"
+        f"{_CAL_ICON}<span class='dp-label'>{esc(period_label)}</span><i class='dp-caret' aria-hidden='true'></i></button>"
+        "<div id='dp-pop' class='dp-pop' role='dialog' aria-label='Davrni tanlash' inert>"
+        "<div class='dp-cols'><section class='dp-side'><h3>Oyni tanlang</h3>"
+        "<div class='dp-nav'><button type='button' data-y='-1' aria-label='Oldingi yil'>‹</button><b class='dp-year'></b>"
+        "<button type='button' data-y='1' aria-label='Keyingi yil'>›</button></div><div class='dp-months'></div></section>"
+        "<section class='dp-main'><h3>Yoki kunlarni tanlang</h3>"
+        "<div class='dp-nav'><button type='button' data-m='-1' aria-label='Oldingi oy'>‹</button>"
+        "<b class='dp-title' aria-live='polite'></b>"
+        "<button type='button' data-m='1' aria-label='Keyingi oy'>›</button></div>"
+        "<div class='dp-week' aria-hidden='true'>" + "".join(f"<span>{d}</span>" for d in _WEEK_SHORT) + "</div>"
+        "<div class='dp-days'></div></section></div>"
+        "<div class='dp-foot'><span class='dp-sum' aria-live='polite'></span>"
+        "<button type='submit' class='dp-go'>Ko'rsatish</button></div></div></div>"
+        f"<select id='t-type' name='type' aria-label='Post turi'>{type_opts}</select></form>"
     )
     warn = "".join(f"<p class='tb-warn'>{esc(w)}</p>" for w in warnings or [])
     script = """<script>(function(){
 var f=document.getElementById('tb-form');if(!f)return;
-var a=f.querySelector('#t-from'),b=f.querySelector('#t-to'),m=f.querySelector('#t-month'),
-    p=f.querySelector('#t-preset'),dirty=false,monthPicked=false;
-[a,b].forEach(function(x){x.addEventListener('change',function(){dirty=true;});});
-m.addEventListener('change',function(){if(!m.value)return;monthPicked=true;f.requestSubmit();});
-f.querySelector('#t-type').addEventListener('change',function(){f.requestSubmit();});
-f.addEventListener('submit',function(){
-  if(monthPicked){a.disabled=b.disabled=true;if(p)p.disabled=true;}
-  else if(dirty){m.disabled=true;if(p)p.disabled=true;}
-  else{a.disabled=b.disabled=true;}
-  var btn=f.querySelector('button');btn.disabled=true;btn.textContent='Yuklanmoqda…';});
-window.addEventListener('pageshow',function(){a.disabled=b.disabled=m.disabled=false;if(p)p.disabled=false;
-  var btn=f.querySelector('button');btn.disabled=false;btn.textContent="Ko'rsatish";});
+var MF=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr'],
+    MS=['yan','fev','mar','apr','may','iyun','iyul','avg','sen','okt','noy','dek'];
+var $=function(q){return f.querySelector(q);},dp=$('.dp'),btn=$('#dp-btn'),pop=$('#dp-pop'),go=$('.dp-go'),
+    days=$('.dp-days'),monthsEl=$('.dp-months'),H={};
+['preset','month','from','to'].forEach(function(k){H[k]=$('#t-'+k);});
+var today=dp.dataset.today,minD=(dp.dataset.min||'2015-01')+'-01',curM=dp.dataset.month,
+    A,B,hover='',vy,vm,yy,open=false,busy=false;
+function iso(y,m,d){return y+'-'+('0'+(m+1)).slice(-2)+'-'+('0'+d).slice(-2);}
+function last(y,m){return new Date(y,m+1,0).getDate();}
+function nice(v){var p=v.split('-');return +p[2]+'-'+MS[p[1]-1]+(p[0]!==today.slice(0,4)?' '+p[0]:'');}
+function span(){var x=A,y=B||(A&&hover)||A;return x&&y&&x>y?[y,x]:[x,y];}
+function init(){A=dp.dataset.start;B=dp.dataset.end;hover='';var e=(B||today).split('-');vy=+e[0];vm=e[1]-1;yy=vy;}
+function drawMonths(){
+  $('.dp-year').textContent=yy;var h='';
+  for(var i=0;i<12;i++){var k=iso(yy,i,1),off=k>today||k<minD,on=curM===k.slice(0,7);
+    h+="<button type='button' data-k='"+k.slice(0,7)+"'"+(off?' disabled':'')+(on?" class='on' aria-pressed='true'":'')+'>'+MF[i]+'</button>';}
+  monthsEl.innerHTML=h;
+  $('[data-y="-1"]').disabled=yy<=+minD.slice(0,4);$('[data-y="1"]').disabled=yy>=+today.slice(0,4);}
+function drawDays(dir){
+  $('.dp-title').textContent=MF[vm]+' '+vy;
+  var lead=(new Date(vy,vm,1).getDay()+6)%7,n=last(vy,vm),h='';
+  for(var i=0;i<lead;i++)h+='<span></span>';
+  for(var d=1;d<=n;d++){var k=iso(vy,vm,d);
+    h+="<button type='button' data-d='"+k+"' aria-label='"+d+' '+MF[vm]+' '+vy+"'"+(k>today||k<minD?' disabled':'')+'><b>'+d+'</b></button>';}
+  days.innerHTML=h;
+  if(dir){days.classList.remove('l','r');void days.offsetWidth;days.classList.add(dir>0?'r':'l');}
+  $('[data-m="-1"]').disabled=iso(vy,vm,1)<=minD;$('[data-m="1"]').disabled=iso(vy,vm,1).slice(0,7)>=today.slice(0,7);
+  paint();}
+function paint(){
+  var r=span();
+  days.querySelectorAll('button').forEach(function(x){var k=x.dataset.d,s=k===r[0],e=k===r[1];
+    x.className=(k===today?'now ':'')+(r[0]&&k>=r[0]&&k<=r[1]?'in ':'')+(s?'s ':'')+(e?'e':'');
+    x.setAttribute('aria-pressed',s||e?'true':'false');});
+  var t='Boshlanish kunini bosing';
+  if(A){var len=Math.round((Date.parse(r[1])-Date.parse(r[0]))/864e5)+1;
+    t=!B&&!hover?nice(A)+' dan … tugash kunini bosing':(r[0]===r[1]?nice(r[0]):nice(r[0])+' – '+nice(r[1]))+' · '+len+' kun';}
+  $('.dp-sum').textContent=t;go.disabled=busy||!A;}
+function show(v,back){
+  if(v===open)return;open=v;
+  if(v){init();drawMonths();drawDays();}
+  dp.classList.toggle('open',v);btn.setAttribute('aria-expanded',v);pop.inert=!v;
+  if(v&&innerWidth<=760)setTimeout(function(){pop.scrollIntoView({block:'nearest',behavior:'smooth'});},60);
+  if(!v&&back)btn.focus();}
+function use(o){Object.keys(H).forEach(function(k){H[k].value=o[k]||'';H[k].disabled=!o[k];});}
+function step(n){var d=new Date(vy,vm+n,1);vy=d.getFullYear();vm=d.getMonth();drawDays(n);}
+btn.addEventListener('click',function(){show(!open);});
+document.addEventListener('pointerdown',function(e){if(open&&!dp.contains(e.target))show(false);});
+document.addEventListener('keydown',function(e){if(open&&e.key==='Escape')show(false,true);});
+f.querySelectorAll('[data-y]').forEach(function(x){x.addEventListener('click',function(){yy+=+x.dataset.y;drawMonths();});});
+f.querySelectorAll('[data-m]').forEach(function(x){x.addEventListener('click',function(){step(+x.dataset.m);});});
+monthsEl.addEventListener('click',function(e){var x=e.target.closest('button');if(!x||busy)return;
+  curM=x.dataset.k;drawMonths();$('.dp-label').textContent=curM.slice(0,4)+' '+x.textContent.toLowerCase();
+  use({month:curM});f.requestSubmit();});
+days.addEventListener('click',function(e){var x=e.target.closest('button');if(!x)return;var k=x.dataset.d;
+  if(!A||B){A=k;B='';hover='';}else{B=k;if(B<A){B=A;A=k;}}paint();});
+days.addEventListener('pointerover',function(e){if(e.pointerType!=='mouse'||!A||B)return;
+  var x=e.target.closest('button:not([disabled])');if(x){hover=x.dataset.d;paint();}});
+days.addEventListener('pointerleave',function(){if(hover){hover='';paint();}});
+// Strelkalar bilan kun bo'ylab yurish.
+days.addEventListener('keydown',function(e){var n={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key],x=e.target.closest('button');
+  if(!n||!x)return;e.preventDefault();var p=x.dataset.d.split('-'),d=new Date(+p[0],p[1]-1,+p[2]+n),k=iso(d.getFullYear(),d.getMonth(),d.getDate());
+  if(k>today||k<minD)return;if(d.getMonth()!==vm)step(n);var t=days.querySelector('[data-d="'+k+'"]');if(t)t.focus();});
+go.addEventListener('click',function(){var r=span();use({from:r[0],to:r[1]});$('.dp-label').textContent=r[0]===r[1]?nice(r[0]):nice(r[0])+' – '+nice(r[1]);});
+$('#t-type').addEventListener('change',function(){f.requestSubmit();});
+function load(v){busy=v;document.documentElement.classList.toggle('loading',v);}
+f.addEventListener('submit',function(){load(true);show(false);});
+document.querySelectorAll('.pills a,#tb-refresh').forEach(function(x){x.addEventListener('click',function(e){
+  if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&e.button===0)load(true);});});
+window.addEventListener('pageshow',function(e){load(false);if(e.persisted)location.reload();});
 function ago(){document.querySelectorAll('[data-ago]').forEach(function(el){
   var min=Math.floor((Date.now()/1000-+el.dataset.ago)/60);
   el.textContent=min<1?'hozirgina':min<60?min+' daqiqa oldin':Math.floor(min/60)+' soat oldin';});}
