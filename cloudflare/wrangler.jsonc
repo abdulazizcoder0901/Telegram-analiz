@@ -1,20 +1,10 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
+  // Workers Free tarifida ishlaydi: konteyner yo'q, Durable Object SQLite turida.
   "name": "telegram-analiz",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
-  "observability": { "enabled": true },
-  "triggers": { "crons": ["* * * * *"] },
-  "containers": [
-    {
-      "class_name": "Dashboard",
-      "image": "./Dockerfile",
-      "image_build_context": "..",
-      "instance_type": "lite",
-      "max_instances": 1
-    }
-  ],
-  "durable_objects": { "bindings": [{ "name": "DASHBOARD", "class_name": "Dashboard" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Dashboard"] }]
+  "vars": { "ORIGIN": "https://telegram-analiz-ten.vercel.app" },
+  "durable_objects": { "bindings": [{ "name": "LIVE", "class_name": "Live" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Live"] }]
 }

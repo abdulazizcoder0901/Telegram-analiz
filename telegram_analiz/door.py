@@ -1,4 +1,6 @@
-"""Eshik sahnasi: kim kanalga kirgani va kim chiqib ketgani (Telegram jurnali, oxirgi 48 soat).
+""""Kanal jonli" bloki: kim kanalga kirgani va kim chiqib ketgani (Telegram jurnali, oxirgi 24 soat).
+
+Uch sahna bor: eshik (shu fayl), daraxt va xona (``scenes.py``).
 
 Sayt hammaga ochiq, shuning uchun obunachilar ismi faqat egasining brauzerida ko'rinadi: u maxsus havolani bir
 marta ochadi (``/api/door?open=<kalit>``) va brauzer eslab qoladi. Qolganlar "Yangi obunachi" ko'radi.
@@ -10,14 +12,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import scenes
 from .history import storage_name
 
 COOKIE = "jr_names"
 KEEP = 40  # sahnada ko'rsatiladigan oxirgi hodisalar
 TTL = 48 * 3600
-LIVE = None  # doimiy serverda: oxirgi ma'lumotni qaytaradigan funksiya (cloudflare/server.py o'rnatadi)
+HOURS = 24  # sahnalar va hisob shu oraliqni ko'rsatadi
 
 
 def storage_key(channel: str) -> str:
@@ -40,19 +44,42 @@ def pop_names(raw: dict[str, Any] | None) -> dict[str, Any]:
     for e in (raw or {}).get("member_events") or []:
         events.append({"t": e["t"], "at": e["at"], "n": e.pop("n", None)})
     events.sort(key=lambda e: e["at"], reverse=True)
-    return {"joined": sum(e["t"] == "join" for e in events), "left": sum(e["t"] == "leave" for e in events),
-            "events": events[:KEEP]}
+    return {"until": datetime.now(timezone.utc).isoformat(timespec="seconds"), "events": events}
 
 
 def save(store: Any, channel: str, data: dict[str, Any]) -> None:
     store.store._command("SET", storage_key(channel), json.dumps(data, ensure_ascii=False), "EX", str(TTL))
 
 
-def public_view(data: dict[str, Any] | None, with_names: bool, live: bool = False) -> dict[str, Any]:
-    data = data or {}
-    return {"live": live, "ready": bool(data), "names": with_names, "joined": data.get("joined", 0), "left": data.get("left", 0),
-            "events": [{"t": e["t"], "at": e["at"], "n": e.get("n") if with_names else None}
-                       for e in data.get("events") or []]}
+def feed_key(channel: str) -> str:
+    return f"tg:{storage_name(channel)}:door_feed"
+
+
+def push(store: Any, channel: str, event: dict[str, Any]) -> None:
+    """Botdan kelgan hodisa: {"t": join|leave, "at", "n"} yoki bot admin bo'lgani/olingani {"t": on|off, "at"}."""
+    key = feed_key(channel)
+    store.store._command("LPUSH", key, json.dumps(event, ensure_ascii=False))
+    store.store._command("LTRIM", key, "0", "499")
+
+
+def load_feed(store: Any, channel: str) -> tuple[list[dict[str, Any]], bool]:
+    """Bot yuborgan hodisalar va botning kanalda ishlab turgani."""
+    items = [json.loads(x) for x in store.store._command("LRANGE", feed_key(channel), "0", "-1") or []]
+    state = next((e["t"] for e in items if e["t"] in ("on", "off")), None)
+    events = [e for e in items if e["t"] in ("join", "leave")]
+    return events, state == "on" or (state is None and bool(events))
+
+
+def public_view(data: dict[str, Any] | None, with_names: bool, feed: list[dict[str, Any]] | None = None,
+                live: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    """Oxirgi 24 soat. Jurnal o'qilgan vaqtgacha jurnal, undan keyin bot yuborgan hodisalar olinadi."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(hours=HOURS)).isoformat(timespec="seconds")
+    until = (data or {}).get("until") or max((e["at"] for e in (data or {}).get("events") or []), default="")
+    events = list((data or {}).get("events") or []) + [e for e in feed or [] if e["at"] > until]
+    events = sorted((e for e in events if e["at"] >= since), key=lambda e: e["at"], reverse=True)
+    return {"live": live, "ready": bool(data or feed), "names": with_names,
+            "joined": sum(e["t"] == "join" for e in events), "left": sum(e["t"] == "leave" for e in events),
+            "events": [{"t": e["t"], "at": e["at"], "n": e.get("n") if with_names else None} for e in events[:KEEP]]}
 
 
 def _person() -> str:
@@ -72,11 +99,26 @@ def _person() -> str:
 <path class="ps-m1" d="M37 34q5 5 10 0" fill="none" stroke="#2a1c14" stroke-width="2" stroke-linecap="round"/><path class="ps-m2" d="M38 36q4-3.500 8 0" fill="none" stroke="#2a1c14" stroke-width="2" stroke-linecap="round"/></g></svg>"""
 
 
-def render() -> str:
-    """Sahna bloki. Hodisalar brauzerda /api/door dan olinadi (sahifa keshiga ismlar tushmaydi)."""
-    return ("<div class='card door' id='door'><div class='cx-h'><h2>Kim kirdi, kim chiqdi</h2>"
-            "<div class='dr-sum' aria-live='off'></div></div><div class='dr-body'>"
-            "<div class='dr-scene' role='img' aria-label='Obunachilar eshikdan kirib-chiqayotgan sahna'>"
+TABS = (("door", "Eshik", "M3.5 14V2.5h8V14M2 14h12M9 8.2v.1"), ("tree", "Daraxt", "M8 14V8M8 2.2a3.9 3.9 0 0 1 2.6 6.6H5.4A3.9 3.9 0 0 1 8 2.2zM5 14h6"),
+        ("room", "Xona", "M2 3h12v4.5H2zM5 10.5v2.5M8 10.5V14M11 10.5v2.5"))
+
+
+def render(base: dict[str, Any] | None = None) -> str:
+    """Sahnalar bloki. Hodisalar brauzerda /api/door dan olinadi (sahifa keshiga ismlar tushmaydi).
+
+    ``base`` — {"net", "goal", "at", "posts"}: oy boshidan sof o'sish, "to'liq daraxt" uchun kerak bo'lgan o'sish,
+    shu son olingan vaqt va 3–10 kunlik postlar ko'rilishining oldingi 30 kunga nisbati.
+    """
+    base = base or {}
+    data = "".join(f" data-{k}='{'' if base.get(k) is None else base[k]}'" for k in ("net", "goal", "at", "posts"))
+    tabs = "".join(
+        f"<button type='button' data-m='{k}' aria-pressed='{'true' if k == 'door' else 'false'}'><svg viewBox='0 0 16 16' width='15' height='15' "
+        f"fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+        f"<path d='{d}'/></svg>{label}</button>" for k, label, d in TABS)
+    return (f"<div class='card door' id='door'{data}><div class='cx-h'><h2>Kim kirdi, kim chiqdi</h2>"
+            f"<div class='seg dr-tabs' role='group' aria-label='Animatsiya turi'>{tabs}</div>"
+            "<div class='dr-sum' aria-live='off'></div></div><div class='dr-body'><div>"
+            "<div class='dr-scene' role='img' aria-label='Obunachilar kirib-chiqayotgan sahna'>"
             "<div class='dr-sign'>Junior IT</div><div class='dr-lamp'></div>"
             "<div class='dr-frame'><div class='dr-out'></div><div class='dr-leaf'><i></i><b></b></div></div>"
             "<div class='dr-light'></div><div class='dr-rug'></div>"
@@ -84,12 +126,13 @@ def render() -> str:
             "<path d='M30 62C28 40 14 34 8 20c14 2 21 14 23 28C32 30 38 14 50 8c2 18-10 30-17 54Z' fill='var(--dr-leafc)'/>"
             "<path d='M17 60h27l-4 26H21Z' fill='var(--dr-pot)'/></svg></div>"
             f"<div class='dr-p' hidden><div class='dr-tag'><b></b><span></span></div>{_person()}</div>"
-            "<p class='dr-msg'>Yuklanmoqda…</p>"
+            f"{scenes.tree()}{scenes.room()}<div class='sc-chip'><b></b><span></span></div>"
             "<button type='button' class='dr-stop' hidden aria-pressed='false' aria-label=\"Animatsiyani to'xtatish\">"
             "<svg viewBox='0 0 16 16' width='14' height='14' fill='currentColor' aria-hidden='true'>"
             "<path class='i1' d='M4 3h3v10H4zM9 3h3v10H9z'/><path class='i2' d='M5 3l8 5-8 5z'/></svg></button></div>"
+            "<p class='dr-msg'>Yuklanmoqda…</p></div>"
             "<ol class='dr-list' aria-label=\"So'nggi harakatlar\"></ol></div>"
-            "<p class='muted note dr-note'></p></div>" + SCRIPT)
+            "<p class='muted note dr-note'></p></div>" + scenes.SCRIPT + SCRIPT)
 
 
 CSS = """
@@ -133,10 +176,10 @@ CSS = """
 .dr-tag{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%) scale(.7);opacity:0;transform-origin:50% 100%;display:grid;padding:6px 12px;border-radius:11px;background:var(--pop);border:1px solid var(--line);box-shadow:0 10px 24px -10px #0009;text-align:center;white-space:nowrap;transition:opacity .25s,transform .3s cubic-bezier(.3,1.5,.5,1);font-size:12.5px;line-height:1.3}
 .dr-tag b{font-size:15px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.dr-tag span{color:var(--good);font-weight:600}.leave .dr-tag span{color:var(--bad)}
 .dr-p.say{z-index:4}.dr-p.say .dr-tag{opacity:1;transform:translateX(-50%)}
-.dr-msg{position:absolute;inset:auto 14px 12px;margin:0;text-align:center;font-size:14px;font-weight:600;z-index:5;color:#fff;text-shadow:0 1px 4px #000a}.dr-msg:empty{display:none}
-.dr-stop{position:absolute;right:10px;top:10px;z-index:6;width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:var(--pop);color:var(--fg);cursor:pointer}
-.dr-stop .i2,.dr-stop[aria-pressed=true] .i1{display:none}.dr-stop[aria-pressed=true] .i2{display:inline}
-.dr-list{list-style:none;margin:0;padding:0;height:290px;overflow-y:auto;scrollbar-width:thin;display:grid;align-content:start;gap:2px}
+.dr-msg{margin:10px 2px 0;min-height:21px;font-size:14px;font-weight:600;line-height:1.5}
+.dr-stop{position:absolute;right:10px;top:10px;z-index:7;width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:var(--pop);color:var(--fg);cursor:pointer}
+.dr-stop[hidden]{display:none}.dr-stop .i2,.dr-stop[aria-pressed=true] .i1{display:none}.dr-stop[aria-pressed=true] .i2{display:inline}
+.dr-list{list-style:none;margin:0;padding:0;height:320px;overflow-y:auto;scrollbar-width:thin;display:grid;align-content:start;gap:2px}
 .dr-list button{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:9px;align-items:center;width:100%;min-height:40px;padding:4px 9px;border:0;border-radius:10px;background:none;color:var(--fg);font:500 14px var(--font-body);text-align:left;cursor:pointer}
 .dr-list button:hover{background:var(--well)}.dr-list button[aria-current=true]{background:var(--chip)}
 .dr-list button:focus-visible,.dr-stop:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
@@ -146,13 +189,14 @@ CSS = """
 .stopped .dr-p *{animation-play-state:paused!important}
 @media (max-width:760px){.dr-body{grid-template-columns:minmax(0,1fr)}.dr-list{height:176px}.dr-frame,.dr-light{left:10%}.dr-sign,.dr-p{left:calc(10% + 54px)}.dr-plant{left:auto;right:3%;opacity:.9}.dr-lamp{left:70%}}
 @media (prefers-reduced-motion:reduce){.door *{animation:none!important;transition:none!important}}
-"""
+""" + scenes.CSS
 
-SCRIPT = r"""<script>(function(){
+SCRIPT = r"""<script data-once>(function(){
 var d=document.getElementById('door');if(!d)return;
 var $=function(q){return d.querySelector(q);},scene=$('.dr-scene'),p=$('.dr-p'),list=$('.dr-list'),msg=$('.dr-msg'),stop=$('.dr-stop'),
     MS=['yan','fev','mar','apr','may','iyun','iyul','avg','sen','okt','noy','dek'],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,
-    ev=[],btns=[],queue=[],timer=0,busy=false,run=0,paused=false,visible=false,anim=null;
+    ev=[],btns=[],queue=[],timer=0,ready=false,busy=false,run=0,paused=false,visible=false,anim=null,
+    J=0,L=0,mode='door',chip=$('.sc-chip'),sc={};
 var LOOK=[['#3b82d6','#2f6bb3','#26364f'],['#e0803a','#bf6728','#2c3a55'],['#2f9e78','#247d5f','#3a3550'],['#8a63c9','#6f4dab','#26364f'],['#d4567a','#b04263','#32415c'],['#e3b23c','#bf9229','#2c3a55']],
     HAIR=['#2b1d16','#4a2f20','#15151c','#6b4327'],SKIN=['#f0c3a0','#e0a982','#c98d66'];
 function hash(s){var h=7;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
@@ -169,18 +213,42 @@ function go(from,to,ms,id,ease){
   return a.finished.then(function(){if(id!==run)throw 0;});}
 function T(x,y,s){return 'translate('+x+'px,'+y+'px) scale('+s+')';}
 function seen(v){try{if(v)localStorage.setItem('door-seen',v);return localStorage.getItem('door-seen');}catch(e){return null;}}
+function clamp(x){return Math.max(0,Math.min(1,x));}
+// Sahnalar uchun hisob: saytdagi oxirgi son + undan keyin kirgan-chiqqanlar.
+function state(){
+  var q=d.dataset,known=q.net!=='',flow=(J-L)/Math.max(J+L,1),net=known?+q.net:J-L,goal=known?+q.goal:100,posts=q.posts===''?null:+q.posts,f=clamp(.5+flow*1.25);
+  if(known)ev.forEach(function(e){if(q.at&&e.at>q.at)net+=e.t==='join'?1:-1;});
+  return {known:known,net:net,goal:goal,level:clamp(net/goal),flow:flow,posts:posts,comfort:.65*f+.35*(posts===null?f:clamp(posts-.5))};}
+var api={wait:wait,calm:calm,state:state,alive:function(){return visible&&!paused&&!document.hidden;},
+  say:function(e){chip.className='sc-chip on '+e.t;chip.querySelector('b').textContent=name(e);chip.querySelector('span').textContent=(e.t==='join'?'→ kirdi · ':'← chiqib ketdi · ')+when(e.at);},
+  hush:function(){chip.classList.remove('on');}};
+['tree','room'].forEach(function(k){sc[k]=JRS[k](d.querySelector('[data-s='+k+']'),api);});
+sc.door={show:function(){},hide:function(){p.hidden=true;scene.classList.remove('open');},wake:function(){},base:function(){},play:doorPlay,
+  text:function(){return 'Yangi odam kirsa yoki chiqsa, shu yerda ko\'rinadi. Oxirgisi: '+when(ev[0].at);}};
+function buttons(){stop.hidden=mode==='door'?!busy:calm;}
+function choose(m,save){
+  if(!sc[m])m='door';run++;busy=false;api.hush();sc[mode].hide();mode=m;scene.dataset.m=m;
+  d.querySelectorAll('.sc').forEach(function(x){x.hidden=x.dataset.s!==m;});
+  d.querySelectorAll('.dr-tabs button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.m===m);});
+  if(save)try{localStorage.setItem('door-scene',m);}catch(e){}
+  btns.forEach(function(b){b.setAttribute('aria-current','false');});
+  sc[m].show();buttons();idle();note();sync();}
+d.querySelectorAll('.dr-tabs button').forEach(function(b){b.addEventListener('click',function(){if(b.dataset.m!==mode)choose(b.dataset.m,true);});});
 // Sahna o'zi aylanmaydi: faqat yangi kirgan va chiqqanlarni ko'rsatadi, keyin tinch turadi.
 function next(){if(queue.length)return play(queue.shift());
-  busy=false;stop.hidden=true;scene.classList.remove('open');btns.forEach(function(b){b.setAttribute('aria-current','false');});
-  idle();}
-function idle(){if(!busy)msg.textContent=ev.length?'Yangi odam kirsa yoki chiqsa, shu yerda ko\'rinadi. Oxirgisi: '+when(ev[0].at):'Oxirgi 48 soatda harakat qayd etilmagan';}
+  busy=false;buttons();scene.classList.remove('open');btns.forEach(function(b){b.setAttribute('aria-current','false');});idle();}
+function idle(){if(ready)msg.textContent=ev.length||mode!=='door'?sc[mode].text(state()):'Oxirgi 24 soatda harakat qayd etilmagan';}
 function play(e){
-  busy=true;stop.hidden=false;msg.textContent='';
+  busy=true;buttons();
   if(!seen()||e.at>seen())seen(e.at);
-  var id=++run,i=ev.indexOf(e),join=e.t==='join',h=hash((e.n||'')+e.at),look=LOOK[h%LOOK.length];
-  p.getAnimations().forEach(function(a){a.cancel();});
+  var id=++run,i=ev.indexOf(e);
   btns.forEach(function(b,j){b.setAttribute('aria-current',j===i);});
   var b=btns[i];if(b)list.scrollTo({top:b.offsetTop-list.offsetTop-list.clientHeight/2+20,behavior:calm?'auto':'smooth'});
+  sc[mode].play(e,id).then(function(){return wait(400,id);}).then(next).catch(function(){});
+}
+function doorPlay(e,id){
+  var join=e.t==='join',h=hash((e.n||'')+e.at),look=LOOK[h%LOOK.length];
+  p.getAnimations().forEach(function(a){a.cancel();});
   ['--s1','--s2','--pt'].forEach(function(k,j){p.style.setProperty(k,look[j]);});
   p.style.setProperty('--hr',HAIR[(h>>>4)%HAIR.length]);p.style.setProperty('--sk',SKIN[(h>>>7)%SKIN.length]);p.style.setProperty('--sh','#1a1f2b');
   p.className='dr-p '+e.t+((h>>>9)%2?' long':'');
@@ -205,13 +273,20 @@ function play(e){
       .then(function(){walk(true);return go({transform:stage},{transform:door},1700,id);})
       .then(function(){say(false);walk(false);open(false);return wait(750,id);});
   }
-  seq.then(function(){walk(false);p.hidden=true;return wait(500,id);}).then(next).catch(function(){});
+  return seq.then(function(){walk(false);p.hidden=true;});
 }
-function sync(){if(anim&&anim.playState!=='finished'&&anim.playState!=='idle'){if(paused||!visible)anim.pause();else anim.play();}
+function sync(){sc[mode].wake();if(anim&&anim.playState!=='finished'&&anim.playState!=='idle'){if(paused||!visible)anim.pause();else anim.play();}
   if(visible&&!paused&&!busy&&queue.length)next();}
 stop.addEventListener('click',function(){paused=!paused;stop.setAttribute('aria-pressed',paused);
-  stop.setAttribute('aria-label',paused?'Animatsiyani davom ettirish':"Animatsiyani to'xtatish");d.classList.toggle('stopped',paused);sync();});
-new IntersectionObserver(function(x){visible=x[0].isIntersecting;sync();},{threshold:.2}).observe(scene);
+  stop.setAttribute('aria-label',paused?'Animatsiyani davom ettirish':"Animatsiyani to'xtatish");d.classList.toggle('stopped',paused);still();sync();});
+function still(){d.classList.toggle('still',!api.alive());}
+document.addEventListener('visibilitychange',function(){still();sync();});
+new IntersectionObserver(function(x){visible=x[0].isIntersecting;still();sync();},{threshold:.2}).observe(scene);
+var names=false;
+function note(){
+  var t=mode==='tree'?"Daraxt oy boshidan sof o'sishni ko'rsatadi: odam qo'shilsa kattalashadi, ketsa kichrayadi. ":
+    mode==='room'?"Harorat ramziy: oxirgi 24 soatdagi kirish-chiqish va 3–10 kunlik postlar ko'rilishining oldingi oyga nisbatidan chiqadi. ":ev.length?"Oxirgi "+ev.length+" ta harakat, eng yangisidan boshlab. ":'';
+  $('.dr-note').textContent=t+(ev.length?"Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+(names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi."):'');}
 function key(e){return e.at+e.t+(e.n||'');}
 // Yangi ro'yxatni ekranga chiqaradi va oldin ko'rilmagan hodisalarni qaytaradi.
 function take(j){
@@ -220,7 +295,7 @@ function take(j){
   ev=(j.events||[]).map(function(e){var o=old[key(e)];if(!o)nu.push(e);return o||e;});
   var s=$('.dr-sum');s.textContent='';
   if(j.live){var lv=document.createElement('span');lv.className='dr-live';lv.textContent='Jonli';s.append(lv);}
-  s.append('48 soatda: ');
+  J=j.joined;L=j.left;s.append('24 soatda: ');
   [['up','+'+j.joined],['down','−'+j.left]].forEach(function(q,i){var b=document.createElement('b');b.className=q[0];b.textContent=q[1];
     if(i)s.append(' / ');s.append(b);});
   if(nu.length||btns.length!==ev.length){
@@ -231,22 +306,31 @@ function take(j){
       b.append(ic,n,t);b.addEventListener('click',function(){if(paused)stop.click();queue=[];play(e);});li.append(b);list.append(li);btns.push(b);});
     list.scrollTop=top;}
   list.hidden=!ev.length;$('.dr-body').style.gridTemplateColumns=ev.length?'':'1fr';
-  $('.dr-note').textContent=ev.length?"Oxirgi "+ev.length+" ta harakat, eng yangisidan boshlab. Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+
-    (j.names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi."):'';
+  names=j.names;note();
   return nu;
 }
-function load(){return fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.json();});}
-function later(){clearTimeout(timer);timer=setTimeout(function(){
-  if(document.hidden)return later();
-  load().then(function(j){if(!j.ready)return;take(j).reverse().forEach(function(e){queue.push(e);});queue=queue.slice(-10);sync();if(!queue.length)idle();})
-    .catch(function(){}).then(later);},8000);}
+function load(){return fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;socket=r.headers.get('X-Live')==='1';return r.json();});}
+function pull(){return load().then(function(j){if(!j.ready)return;ready=true;var had=queue.length;take(j).reverse().forEach(function(e){queue.push(e);});queue=queue.slice(-10);
+  if(!busy){sc[mode].base();idle();}if(queue.length>had)sync();});}
+// Bot kanalga ulangan bo'lsa, yangi hodisalar bor-yo'qligi 15 soniyada bir so'raladi (sahifa ko'rinib turganda).
+// Sayt Cloudflare Worker orqali ochilgan bo'lsa, so'rash o'rniga undan signal kutiladi; aloqa uzilsa, so'rashga qaytadi.
+var socket=false,ws=null;
+function later(){
+  if(socket&&window.WebSocket&&!ws){var beat;
+    ws=new WebSocket(location.origin.replace('http','ws')+'/live');
+    ws.onopen=function(){clearTimeout(timer);pull().catch(function(){});beat=setInterval(function(){try{ws.send('ping');}catch(e){}},50000);};
+    ws.onmessage=function(m){if(m.data==='new')pull().catch(function(){});};
+    ws.onclose=function(){clearInterval(beat);setTimeout(function(){ws=null;later();},20000);};}
+  if(ws&&ws.readyState===1)return;
+  clearTimeout(timer);timer=setTimeout(function(){if(document.hidden)return later();pull().catch(function(){}).then(later);},15000);}
+// "Yangilash" sahifani qayta ochmaydi: blok joyida qoladi, faqat yangi hisobni oladi.
+d.addEventListener('base',function(){pull().catch(function(){});});
 load().then(function(j){
-  take(j);if(j.live)later();
-  if(!j.ready){msg.textContent="Harakatlar keyingi yangilanishdan keyin chiqadi";return;}
+  ready=j.ready;take(j);if(j.live)later();
+  var m='door';try{m=localStorage.getItem('door-scene')||m;}catch(e){}
   // Shu brauzer oxirgi marta ko'rganidan keyingi harakatlar, eskisidan yangisiga (ko'pi bilan 10 ta). Birinchi ochilishda oxirgi 2 tasi.
   var last=seen(),fresh=last?ev.filter(function(e){return e.at>last;}).length:Math.min(2,ev.length);
-  queue=ev.slice(0,Math.min(fresh,10)).reverse();
-  if(!queue.length)idle();else msg.textContent='';
-  sync();
+  queue=ev.slice(0,Math.min(fresh,10)).reverse();choose(m);
+  if(!j.ready)msg.textContent="Harakatlar keyingi yangilanishdan keyin chiqadi";
 }).catch(function(){msg.textContent="Harakatlarni yuklab bo'lmadi. Sahifani yangilang.";});
 })();</script>"""

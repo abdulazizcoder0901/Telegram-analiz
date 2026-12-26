@@ -63,7 +63,6 @@ _CACHE: dict[tuple[str, str], dict] = {}
 _COLLECT_LOCK = threading.Lock()  # bitta nusxa bir vaqtda bir nechta so'rovni bajarishi mumkin
 # kanal → {"fetched": epoch, "raw": dict|None, "series": {date: row}, "error": str|None}
 _ADMIN: dict[str, dict] = {}
-LIVE = None  # doimiy serverda live.LiveLink: Telegram so'rovlari shu bitta ulanishdan o'tadi
 
 
 def admin_configured(env=None) -> bool:
@@ -94,8 +93,6 @@ def private_channel_ref(channel: str) -> str | None:
 
 def fetch_admin(channel: str) -> dict:
     """Telegram admin statistikasi (TG_API_* kalitlari va ulangan sessiya bilan)."""
-    if LIVE is not None and channel == DEFAULT_CHANNEL:
-        return LIVE.fetch(ADMIN_TIMEOUT)
     private = private_channel_ref(channel)
     return admin_stats.fetch_stats(private or "@" + channel, int(os.environ["TG_API_ID"]),
                                    os.environ["TG_API_HASH"], telegram_session(),
@@ -164,9 +161,7 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
 
     if attempted < min_fetched:
         locked = True
-        if LIVE is not None:  # qulf doimiy ulanishning o'zida; u tiklanguncha umumiy nusxa ko'rsatiladi
-            locked, fetch_error = LIVE.ready, None if LIVE.ready else LIVE.error or fetch_error
-        elif store:
+        if store:
             try:
                 locked = store._command("SET", lock_key, str(int(now)), "NX", "EX", str(ADMIN_LOCK_SECONDS)) == "OK"
             except Exception as exc:  # noqa: BLE001 — qulfsiz ulanish sessiyani bekor qildirishi mumkin
@@ -200,7 +195,7 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
                     js.set(shared_key, {"attempt": attempted, "fetched": data_at, "raw": raw, "error": fetch_error})
                 except Exception as exc:  # noqa: BLE001
                     print(f"[admin] umumiy keshga yozib bo'lmadi: {exc}", flush=True)
-        elif LIVE is None:
+        else:
             print("[admin] boshqa nusxa Telegram'ga ulanmoqda — umumiy nusxa ishlatiladi", flush=True)
 
     fresh = admin_stats.daily_series(raw) if raw else {}
@@ -297,13 +292,37 @@ def with_frozen_start(summary: dict | None, channel: str, start: date | None, se
     return admin_stats.apply_start(summary, frozen["total"], frozen.get("recorded"), bool(frozen.get("manual")))
 
 
+def scene_base(entry: dict, month_start: float | None, posts_ratio: float | None) -> dict:
+    """"Daraxt" va "Xona" sahnalari uchun hisob: shu oydagi sof o'sish va postlar ko'rilishi."""
+    current = ((entry.get("raw") or {}).get("followers") or {}).get("current")
+    base: dict = {"posts": posts_ratio}
+    if current is not None and month_start and entry.get("data_at"):
+        base.update(net=int(current - month_start), goal=max(50, round(month_start * 0.1 / 10) * 10),  # to'liq daraxt: +10%
+                    at=datetime.fromtimestamp(entry["data_at"], timezone.utc).isoformat(timespec="seconds"))
+    return base
+
+
+def views_ratio(posts, today: date) -> float | None:
+    """3–10 kunlik postlar o'rtacha ko'rilishining undan oldingi 30 kunga nisbati.
+
+    Post bir necha kun davomida ko'riladi: 1–2 kunlik postlar qo'shilsa, natija doim yomon chiqadi.
+    """
+    def average(first: int, last: int) -> float | None:
+        views = [m.views for m in posts if m.kind == "message" and m.views and first <= (today - m.date.date()).days <= last]
+        return sum(views) / len(views) if len(views) >= 2 else None
+    recent, before = average(3, 10), average(11, 40)
+    return round(recent / before, 2) if recent and before else None
+
+
 def followers_section(entry: dict | None, start: date | None, end: date | None, tz,
-                      channel: str = DEFAULT_CHANNEL, today: date | None = None) -> tuple[str, dict | None]:
+                      channel: str = DEFAULT_CHANNEL, today: date | None = None,
+                      posts_ratio: float | None = None) -> tuple[str, dict | None]:
     if entry is None:
         return render_followers_block(summary=None, raw=None, configured=False), None
     series = entry["series"]
     summary = None
     error = entry.get("error")
+    scene = None
     if series:
         s, e = start or min(series), end or max(series)
         try:
@@ -323,6 +342,9 @@ def followers_section(entry: dict | None, start: date | None, end: date | None, 
                        "total": (frozen or {}).get("total", telegram_now), "telegram": telegram_now,
                        "recorded": (frozen or {}).get("recorded"), "manual": bool((frozen or {}).get("manual")),
                        "frozen": frozen is not None}
+        this = frozen if (e.year, e.month) == (today.year, today.month) else frozen_month_start(
+            channel, today.year, today.month, series, today)
+        scene = scene_base(entry, (this or {}).get("total"), posts_ratio)
     else:
         month_start = None
     sources = admin_stats.source_totals(entry["raw"] or {}, "new_followers_by_source_graph", start, end)
@@ -339,7 +361,8 @@ def followers_section(entry: dict | None, start: date | None, end: date | None, 
     fetched = (f"olingan {_clock(entry.get('data_at') or entry['fetched'], tz)}" if entry.get("raw") else "")
     fetched += " · tarix saqlanmoqda" if entry.get("stored") and fetched else ""
     block = render_followers_block(summary=summary, raw=entry["raw"], sources=sources, error=error,
-                                   fetched_label=fetched, month_start=month_start, source_days=source_days)
+                                   fetched_label=fetched, month_start=month_start, source_days=source_days,
+                                   scene=scene)
     return block, summary
 
 
@@ -580,7 +603,8 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     # CDN sahifani faqat joriy 20 daqiqalik oraliq oxirigacha saqlaydi.
     cache_headers = {"Cache-Control": f"public, max-age=0, s-maxage={max(1, int(next_update - now))}"}
     result["data"] = {"fetched_at": int(fetched), "next_update": int(next_update)}
-    followers_html, followers = followers_section(admin_entry, start, end, tz, channel, today)
+    followers_html, followers = followers_section(admin_entry, start, end, tz, channel, today,
+                                                 views_ratio(entry["posts"].values(), today))
 
     # Tavsiyalar: nega obunachilar chiqib ketmoqda (kunlik chiqishlar + postlar + jurnal).
     churn_ins = None

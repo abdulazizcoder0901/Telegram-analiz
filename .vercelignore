@@ -2,4 +2,3 @@ tests/
 *.egg-info
 __pycache__
 cloudflare/
-.dockerignore

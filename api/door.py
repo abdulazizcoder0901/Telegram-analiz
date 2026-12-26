@@ -1,6 +1,6 @@
 """Vercel funksiyasi: eshik sahnasi uchun oxirgi kirish va chiqishlar.
 
-    GET /api/door                → {"names": bool, "joined": n, "left": n, "events": [{"t", "at", "n"}]}
+    GET /api/door                → {"live", "ready", "names": bool, "joined": n, "left": n, "events": [{"t", "at", "n"}]}
     GET /api/door?open=<kalit>   → shu brauzerda ismlarni ko'rsatish (cookie) va dashboardga o'tish
     GET /api/door?close=1        → ismlarni yana yashirish
 
@@ -36,11 +36,13 @@ def handle(query: dict[str, list[str]], cookie_header: str) -> tuple[int, dict, 
         morsel = SimpleCookie(cookie_header).get(door.COOKIE)
     except CookieError:
         morsel = None
-    data = door.LIVE() if door.LIVE else None
-    if data is None:
-        base = history.store_from_env()
-        data = history.JSONStore(base).get(door.storage_key(history.CHANNEL)) if base else None
-    return 200, door.public_view(data, door.allowed(morsel.value if morsel else "", login_key), door.LIVE is not None), {}
+    base = history.store_from_env()
+    data, feed, live = None, [], False
+    if base:
+        store = history.JSONStore(base)
+        data = store.get(door.storage_key(history.CHANNEL))
+        feed, live = door.load_feed(store, history.CHANNEL)
+    return 200, door.public_view(data, door.allowed(morsel.value if morsel else "", login_key), feed, live), {}
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi

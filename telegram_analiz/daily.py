@@ -20,9 +20,10 @@ from . import bot, plan
 from .filters import MONTHS_FULL
 from .history import CHANNEL
 
-VERCEL = "https://telegram-analiz-ten.vercel.app"
-SITE = os.environ.get("SITE_URL") or VERCEL  # hisobotdagi havola
-WEBHOOK_URL = VERCEL + "/api/bot"
+SITE = "https://telegram-analiz-ten.vercel.app"
+# Cloudflare Worker ishlasa, LIVE_URL uning manzili: Telegram xabari u orqali o'tadi va sahifalarga darhol signal ketadi.
+PUBLIC = (os.environ.get("LIVE_URL") or SITE).rstrip("/")
+WEBHOOK_URL = PUBLIC + "/api/bot"
 CONFIG_KEY = "tg:report_bot"
 SENT_KEY = "tg:report_sent:{day}"
 
@@ -100,7 +101,7 @@ def build_text(data: dict[str, Any], items: list[dict]) -> str:
     out += ["", "🎯 <b>Plan</b>", *(lines or [f"{month} uchun plan kiritilmagan (saytda Plan bo'limi)."])]
     for warning in data.get("warnings") or []:
         out += ["", "⚠️ " + html.escape(warning, quote=False)]
-    out += ["", f'<a href="{SITE}">Dashboardni ochish</a>']
+    out += ["", f'<a href="{PUBLIC}">Dashboardni ochish</a>']
     return "\n".join(out)
 
 
@@ -156,6 +157,19 @@ def connect(store: Any, token: str, api_factory: Callable = bot.make_api) -> dic
     if not res.get("ok"):
         raise ReportError(f"Botni ulab bo'lmadi: {res.get('description')}")
     return status(store)
+
+
+def refresh_hook(store: Any, api_factory: Callable = bot.make_api) -> dict[str, Any]:
+    """Webhook sozlamasini yangilaydi (yangi hodisa turlari) va bot kanalda adminmi, shuni tekshiradi."""
+    token = (store.get(CONFIG_KEY) or {}).get("token")
+    if not token:
+        return {"bot": None}
+    api_call = api_factory(token)
+    res = bot.setup_webhook(api_call, token, WEBHOOK_URL)
+    member = api_call("getChatMember", {"chat_id": "@" + CHANNEL, "user_id": int(token.split(":")[0])})
+    return {"bot": res.get("bot"), "ok": bool(res["setWebhook"].get("ok")),
+            "updates": (res.get("webhook") or {}).get("allowed_updates"),
+            "admin": (member.get("result") or {}).get("status") == "administrator"}
 
 
 def status(store: Any) -> dict[str, Any]:

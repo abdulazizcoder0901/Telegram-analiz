@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from telegram_analiz import bot, daily, history  # noqa: E402
+from telegram_analiz import bot, daily, door, history  # noqa: E402
 
 WEBHOOK_URL = "https://telegram-analiz-ten.vercel.app/api/bot"
 
@@ -40,7 +40,12 @@ def handle_post(headers, body: bytes, env=None, api_factory=None, store=None):
     except ValueError:
         return 200, {"ok": True, "action": "bad_json"}
     factory = api_factory or bot.make_api
-    if store and isinstance(update, dict) and update.get("message"):
+    if store and isinstance(update, dict) and (update.get("chat_member") or update.get("my_chat_member")):
+        event = bot.member_event(update, history.CHANNEL)
+        if event:
+            door.push(store, history.CHANNEL, event)  # xato bo'lsa 500 qaytadi va Telegram qayta yuboradi
+        outcome = {"action": event["t"] if event else "ignored"}
+    elif store and isinstance(update, dict) and update.get("message"):
         try:
             outcome = daily.handle_message(update["message"], store, factory)
         except Exception as exc:  # noqa: BLE001 — 200 qaytmasa Telegram xabarni qayta-qayta yuboradi

@@ -73,15 +73,16 @@ def join_source(action: Any) -> str:
     return "Ochiq havola / qidiruv (@username)"
 
 
-async def iter_member_events(client, entity, hash_key: str | None, min_id: int = 0):
-    """Admin log'dagi qo'shilish/chiqish hodisalari: (jurnaldagi raqami, hodisa). Telegram oxirgi 48 soatni saqlaydi."""
+async def _member_events(client, entity, hash_key: str | None) -> list[dict[str, str]]:
+    """Admin log'dagi qo'shilish/chiqish hodisalari (Telegram oxirgi 48 soatni saqlaydi)."""
     from telethon import types
 
     join_types = tuple(getattr(types, n) for n in (
         "ChannelAdminLogEventActionParticipantJoin", "ChannelAdminLogEventActionParticipantJoinByInvite",
         "ChannelAdminLogEventActionParticipantJoinByRequest", "ChannelAdminLogEventActionParticipantInvite",
     ) if hasattr(types, n))
-    async for ev in client.iter_admin_log(entity, min_id=min_id, join=True, leave=True, invite=True):
+    events = []
+    async for ev in client.iter_admin_log(entity, join=True, leave=True, invite=True):
         action = ev.original.action
         source = None
         if isinstance(action, types.ChannelAdminLogEventActionParticipantLeave):
@@ -100,11 +101,8 @@ async def iter_member_events(client, entity, hash_key: str | None, min_id: int =
             name = display_name(getattr(ev, "user", None))
             if name:
                 item["n"] = name  # umumiy keshga yozilmaydi: door.pop_names ajratib oladi
-        yield ev.id, item
-
-
-async def _member_events(client, entity, hash_key: str | None) -> list[dict[str, str]]:
-    return [item async for _, item in iter_member_events(client, entity, hash_key)]
+        events.append(item)
+    return events
 
 
 INVITE_RE = re.compile(r"(?:^\+|(?:t\.me|telegram\.me)/(?:\+|joinchat/))([A-Za-z0-9_-]{8,})")

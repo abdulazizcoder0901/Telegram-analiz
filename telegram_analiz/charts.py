@@ -168,7 +168,7 @@ document.querySelectorAll('.cx').forEach(function(box){
   function at(e){if(!svg)return;var i=Math.floor((e.clientX-box.getBoundingClientRect().left-G.L)/G.bw);show(Math.max(0,Math.min(n-1,i)));}
   box.addEventListener('pointermove',at);box.addEventListener('pointerdown',at);
   box.addEventListener('pointerleave',function(e){if(e.pointerType==='mouse')hide();});
-  document.addEventListener('pointerdown',function(e){if(!box.contains(e.target))hide();});
+  JR.on(document,'pointerdown',function(e){if(!box.contains(e.target))hide();});
   box.addEventListener('blur',hide);
   box.addEventListener('keydown',function(e){var d={ArrowLeft:-1,ArrowRight:1}[e.key];if(e.key==='Escape')return hide();if(!d||!svg)return;
     e.preventDefault();show(cur<0?(d>0?0:n-1):Math.max(0,Math.min(n-1,cur+d)));});
@@ -188,5 +188,5 @@ var ht;document.querySelectorAll('.heat').forEach(function(g){
     ht.style.transform='translate('+x+'px,'+(b.top-ht.offsetHeight-8)+'px)';ht.classList.add('on');}
   g.addEventListener('pointermove',on);g.addEventListener('pointerdown',on);
   g.addEventListener('pointerleave',function(){if(ht)ht.classList.remove('on');});});
-addEventListener('scroll',function(){if(ht)ht.classList.remove('on');},{passive:true});
+JR.on(window,'scroll',function(){if(ht)ht.classList.remove('on');},{passive:true});
 })();</script>"""

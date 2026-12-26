@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from datetime import datetime
 from typing import Any
 
-from . import charts, door
+from . import charts, door, scenes
 from .analyzer import WEEKDAYS
 
 
@@ -261,6 +262,9 @@ box-shadow:0 24px 60px -20px rgba(0,0,0,.45);opacity:0;visibility:hidden;transfo
 .dp-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .dp-sum{font-size:14px;font-variant-numeric:tabular-nums}
 .dp-pop .dp-go{flex:0 0 auto;font-weight:600;font-size:15px;min-height:42px;padding:0 22px;border-radius:11px;background:var(--hot-grad);color:var(--on-hot)}
+.jr-busy #tb-refresh .rf{animation:jr-spin .8s linear infinite}.rf{display:inline-block;font-style:normal}@keyframes jr-spin{to{transform:rotate(360deg)}}
+#tb-refresh[aria-busy=true]{color:var(--muted);cursor:progress}
+.jr-toast{position:fixed;z-index:60;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);max-width:calc(100vw - 32px);padding:11px 18px;border-radius:12px;background:var(--pop);border:1px solid var(--line);box-shadow:0 14px 34px -12px #000a;font-weight:600;font-size:14px}
 .loading::before{content:"";position:fixed;z-index:30;top:env(safe-area-inset-top,0px);left:0;height:3px;width:40%;background:var(--hot);animation:ld 1.1s ease-in-out infinite}
 @keyframes ld{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 main>*:not(.tb){transition:opacity .2s}.loading main>*:not(.tb){opacity:.45;pointer-events:none}
@@ -501,8 +505,8 @@ function show(v,back){
 function use(o){Object.keys(H).forEach(function(k){H[k].value=o[k]||'';H[k].disabled=!o[k];});}
 function step(n){var d=new Date(vy,vm+n,1);vy=d.getFullYear();vm=d.getMonth();drawDays(n);}
 btn.addEventListener('click',function(){show(!open);});
-document.addEventListener('pointerdown',function(e){if(open&&!dp.contains(e.target))show(false);});
-document.addEventListener('keydown',function(e){if(open&&e.key==='Escape')show(false,true);});
+JR.on(document,'pointerdown',function(e){if(open&&!dp.contains(e.target))show(false);});
+JR.on(document,'keydown',function(e){if(open&&e.key==='Escape')show(false,true);});
 f.querySelectorAll('[data-y]').forEach(function(x){x.addEventListener('click',function(){yy+=+x.dataset.y;drawMonths();});});
 f.querySelectorAll('[data-m]').forEach(function(x){x.addEventListener('click',function(){step(+x.dataset.m);});});
 monthsEl.addEventListener('click',function(e){var x=e.target.closest('button');if(!x||busy)return;
@@ -522,18 +526,19 @@ go.addEventListener('click',function(){var r=span();use({from:r[0],to:r[1]});$('
 var tp=$('.tp'),tb1=$('#tp-btn'),tpop=$('#tp-pop');
 function tshow(v,back){tp.classList.toggle('open',v);tb1.setAttribute('aria-expanded',v);tpop.inert=!v;if(!v&&back)tb1.focus();}
 tb1.addEventListener('click',function(){tshow(!tp.classList.contains('open'));});
-document.addEventListener('pointerdown',function(e){if(!tp.contains(e.target))tshow(false);});
-document.addEventListener('keydown',function(e){if(e.key==='Escape'&&tp.classList.contains('open'))tshow(false,true);});
+JR.on(document,'pointerdown',function(e){if(!tp.contains(e.target))tshow(false);});
+JR.on(document,'keydown',function(e){if(e.key==='Escape'&&tp.classList.contains('open'))tshow(false,true);});
 var pon=document.querySelector('.pills .on');if(pon)pon.parentNode.scrollLeft=pon.offsetLeft-(pon.parentNode.clientWidth-pon.offsetWidth)/2;
 function load(v){busy=v;document.documentElement.classList.toggle('loading',v);}
-f.addEventListener('submit',function(){load(true);show(false);});
-document.querySelectorAll('.pill,.tp-pop a,#tb-refresh').forEach(function(x){x.addEventListener('click',function(e){
-  if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&e.button===0)load(true);});});
-window.addEventListener('pageshow',function(e){load(false);if(e.persisted)location.reload();});
+f.addEventListener('submit',function(e){e.preventDefault();var a=f.getAttribute('action').split('#');
+  JR.go(a[0]+'?'+new URLSearchParams(new FormData(f))+(a[1]?'#'+a[1]:''),{push:true});show(false);load(true);});
+document.querySelectorAll('.pill,.tp-pop a,.plan-nav a').forEach(function(x){x.addEventListener('click',function(e){
+  if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();tshow(false);load(true);JR.go(x.href,{push:true});});});
+load(false);JR.on(window,'pageshow',function(e){load(false);if(e.persisted)location.reload();});
 function ago(){document.querySelectorAll('[data-ago]').forEach(function(el){
   var min=Math.floor((Date.now()/1000-+el.dataset.ago)/60);
   el.textContent=min<1?'hozirgina':min<60?min+' daqiqa oldin':Math.floor(min/60)+' soat oldin';});}
-ago();setInterval(ago,30000);
+ago();JR.every(ago,30000);
 var tb=document.querySelector('.tb'),dataTs=+(tb&&tb.dataset.ts||0),nextTs=+(tb&&tb.dataset.next||0);
 function getV(){try{return +(localStorage.getItem('tg-v')||0);}catch(e){return 0;}}
 function setV(v){try{localStorage.setItem('tg-v',String(v));}catch(e){}}
@@ -541,22 +546,24 @@ var url=new URL(location.href),v=+(url.searchParams.get('v')||0);
 if(v)setV(v);
 // "Yangilash" boshqa sahifada bosilgan bo'lsa, eski (keshdagi) sahifani yangisiga almashtiramiz.
 var lastV=getV();
-if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-1200){url.searchParams.set('v',lastV);location.replace(url.toString());}
+if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-1200){url.searchParams.set('v',lastV);JR.after(function(){JR.go(url.toString());},0);}
 var r=document.getElementById('tb-refresh');
-if(r)r.addEventListener('click',function(){var u=new URL(r.href,location.href);
-  u.searchParams.set('refresh',Date.now());r.href=u.pathname+u.search;r.textContent='↻ Yangilanmoqda…';});
-// Har 20 daqiqada (keyingi yangilanish vaqtida) sahifani o'zi qayta yuklaydi.
+if(r)r.addEventListener('click',function(e){if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();
+  if(r.getAttribute('aria-busy')==='true')return;var u=new URL(r.href,location.href),t=r.lastChild;u.searchParams.set('refresh',Date.now());
+  r.setAttribute('aria-busy','true');t.textContent=' Yangilanmoqda…';JR.go(u.toString()).then(function(ok){if(ok===false&&r.isConnected){r.removeAttribute('aria-busy');t.textContent=' Yangilash';}});});
+// Har 20 daqiqada (keyingi yangilanish vaqtida) ma'lumotni o'zi, sahifani ochib-yopmasdan yangilaydi.
 function reload(){var u=new URL(location.href);u.searchParams.delete('v');u.searchParams.delete('refresh');
-  location.replace(u.toString());}
+  if(JR.busy())return JR.after(reload,30000);
+  JR.go(u.toString(),{auto:true}).then(function(ok){if(ok===false)JR.after(reload,60000);});}
 if(nextTs){var wait=Math.max(5000,(nextTs+15)*1000-Date.now());
-  setTimeout(function(){if(document.hidden){document.addEventListener('visibilitychange',function h(){
-    if(!document.hidden){document.removeEventListener('visibilitychange',h);reload();}});}else reload();},wait);}
+  JR.after(function(){var done=false;if(!document.hidden)return reload();
+    JR.on(document,'visibilitychange',function(){if(!document.hidden&&!done){done=true;reload();}});},wait);}
 })();</script>"""
     data_attrs = (f" data-ts='{fetched_ts}'" if fetched_ts else "") + (f" data-next='{next_ts}'" if next_ts else "")
     return (
         f"<header class='tb'{data_attrs}>"
         f"<div class='tb-top'><h1>{esc(title)}</h1>"
-        f"<a id='tb-refresh' class='btn-ghost' href='{esc(refresh_href)}'>↻ Yangilash</a></div>"
+        f"<a id='tb-refresh' class='btn-ghost' href='{esc(refresh_href)}'><i class='rf' aria-hidden='true'>↻</i> Yangilash</a></div>"
         f"<p class='tb-meta'>{''.join(f'<span>{x}</span>' for x in meta)}</p>"
         f"<nav class='pills' aria-label='Davr'>{''.join(pills)}</nav>"
         f"{form}{warn}</header>{script}"
@@ -573,6 +580,7 @@ def render_followers_block(
     fetched_label: str = "",
     month_start: dict[str, Any] | None = None,
     source_days: dict[str, dict[str, float]] | None = None,
+    scene: dict[str, Any] | None = None,
 ) -> str:
     """Saytdagi "Obunachilar" bo'limi (Telegram admin statistikasi)."""
     from .admin_stats import _signed, follower_charts
@@ -653,7 +661,7 @@ def render_followers_block(
         parts.append(_audience_panels(aud, summary, sources or [], source_days or {}))
 
     days = summary["days"]
-    parts.append(door.render())
+    parts.append(door.render(scene))
     parts.append("<div class='two'>" + "".join(follower_charts(days)) + "</div>")
     rows = [[d["date"], num(d["total"]), "+" + num(d["joined"]) if d["joined"] is not None else "—",
              "−" + num(d["left"]) if d["left"] is not None else "—", _signed(d["net"])] for d in reversed(days)]
@@ -1294,7 +1302,48 @@ show(start||'main',false);
 })();</script>"""
 
 
+# Sahifani qayta ochmasdan yangilash: yangi HTML orqada olinadi, faqat <main> almashadi. "Kim kirdi" bloki joyida qoladi.
+SOFT_SCRIPT = r"""<script>window.JR=(function(){
+var off=[],seq=0,root=document.documentElement,cur=location.pathname+location.search;
+function on(t,k,f,o){t.addEventListener(k,f,o);off.push(function(){t.removeEventListener(k,f,o);});}
+function every(f,ms){var i=setInterval(f,ms);off.push(function(){clearInterval(i);});}
+function after(f,ms){var i=setTimeout(f,ms);off.push(function(){clearTimeout(i);});}
+function ver(x){var m=x.querySelector('meta[name=jr-ver]');return m&&m.content;}
+function toast(t){var b=document.createElement('div');b.className='jr-toast';b.setAttribute('role','status');b.textContent=t;document.body.append(b);setTimeout(function(){b.remove();},5000);}
+function busyNow(){return !!document.querySelector('dialog[open],.dp.open,.tp.open,details#plan-edit[open],#plan-edit details[open]');}
+function run(list,keep){list.forEach(function(s){if(s.type||(keep&&s.hasAttribute('data-once')))return;
+  var n=document.createElement('script');n.textContent=s.textContent;if(s.isConnected&&s.ownerDocument===document){s.replaceWith(n);}else{document.body.append(n);n.remove();}});}
+function swap(doc,url){
+  var main=document.querySelector('main'),nm=document.importNode(doc.querySelector('main'),true),door=document.getElementById('door'),nd=nm.querySelector('#door'),
+      open=[].map.call(document.querySelectorAll('details'),function(x){return x.open;}),y=scrollY,id=(document.activeElement||{}).id;
+  off.forEach(function(f){f();});off=[];
+  if(door&&nd){['net','goal','at','posts'].forEach(function(k){door.dataset[k]=nd.dataset[k];});nd.replaceWith(door);}
+  main.replaceWith(nm);document.title=doc.title;
+  nm.querySelectorAll('details').forEach(function(x,i){if(open[i])x.open=true;});
+  history.replaceState(null,'',url);cur=location.pathname+location.search;
+  run([].slice.call(nm.querySelectorAll('script')),door&&nd);
+  run([].filter.call(doc.querySelectorAll('body script'),function(s){return !s.closest('main');}),door&&nd);
+  scrollTo(0,y);var f=id&&document.getElementById(id);if(f&&f!==document.activeElement)f.focus({preventScroll:true});
+  if(door&&nd)door.dispatchEvent(new Event('base'));}
+function go(href,o){
+  o=o||{};var my=++seq,u=new URL(href,location.href),hash=u.hash||location.hash;root.classList.add('jr-busy');
+  return fetch(u.pathname+u.search,{credentials:'same-origin'}).then(function(r){return r.text().then(function(t){
+    if(my!==seq)return;
+    var doc=new DOMParser().parseFromString(t,'text/html'),fin=new URL(r.url);fin.searchParams.delete('refresh');var to=fin.pathname+fin.search+hash;
+    if(!r.ok||!doc.querySelector('main #tb-form')){if(o.push){location.href=u.href;return;}throw 0;}
+    if(ver(doc)!==ver(document)){location.replace(to);return;}
+    if(o.auto&&busyNow())return false;
+    if(o.push)history.pushState(null,'',to);swap(doc,to);root.classList.remove('jr-busy');return true;});})
+  .catch(function(){if(my!==seq)return;root.classList.remove('jr-busy');if(o.push)location.href=u.href;else if(!o.auto)toast("Yangilab bo'lmadi. Hozircha oldingi ma'lumot turibdi.");return false;});}
+addEventListener('popstate',function(){if(location.pathname+location.search!==cur)go(location.href);});
+return {on:on,every:every,after:after,go:go,busy:busyNow};
+})();</script>"""
+
+
 def _page(title: str, body: list[str]) -> str:
+    # Dizayn yoki skriptlar yangilangan bo'lsa, yengil yangilash o'rniga sahifa bir marta to'liq ochiladi.
+    code = CSS + charts.CSS + door.CSS + charts.SCRIPT + door.SCRIPT + scenes.SCRIPT + SOFT_SCRIPT + TABS_SCRIPT + PLAN_SCRIPT
+    version = hashlib.sha256(code.encode()).hexdigest()[:12]
     return (
         "<!doctype html><html lang='uz'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"
@@ -1302,7 +1351,7 @@ def _page(title: str, body: list[str]) -> str:
         f"<title>{html.escape(title)} tahlili</title>"
         "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600"
         "&family=IBM+Plex+Sans:wght@400;600&display=swap'>"
-        f"<style>{CSS}{charts.CSS}{door.CSS}</style></head>"
+        f"<meta name='jr-ver' content='{version}'><style>{CSS}{charts.CSS}{door.CSS}</style>{SOFT_SCRIPT}</head>"
         f"<body><main>{''.join(body)}</main>{charts.SCRIPT}</body></html>"
     )
 

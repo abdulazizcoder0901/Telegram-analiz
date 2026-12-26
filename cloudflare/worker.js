@@ -1,31 +1,50 @@
-import { Container, getContainer } from "@cloudflare/containers";
+// Bepul Cloudflare Worker: saytni Vercel'dan o'tkazib beradi va yangi obunachi haqida ochiq sahifalarga darhol signal beradi.
+// Hisob-kitob Vercel'da qoladi. Bu yerda maxfiy kalit ham, ism ham saqlanmaydi: signal faqat "yangi harakat bor" degani,
+// sahifa tafsilotni /api/door dan o'zi so'raydi.
+import { DurableObject } from "cloudflare:workers";
 
-const SECRETS = ["KV_REST_API_URL", "KV_REST_API_TOKEN", "TG_API_ID", "TG_API_HASH", "LOGIN_KEY",
-  "CRON_SECRET", "BOT_SETUP_KEY", "PLAN_PASSWORD", "TG_CHANNEL", "SITE_URL"];
-
-export class Dashboard extends Container {
-  defaultPort = 8080;
-  sleepAfter = "20m"; // har daqiqalik cron uni uxlatmaydi
-  envVars = Object.fromEntries(SECRETS.filter((k) => this.env[k]).map((k) => [k, String(this.env[k])]));
+export class Live extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // "ping" ga obyektni uyg'otmasdan javob beriladi (bepul limit sarflanmaydi).
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  async fetch() {
+    if (this.ctx.getWebSockets().length >= 200) return new Response("Joy yo'q", { status: 503 });
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  webSocketMessage() {}
+  webSocketClose(ws, code) {
+    try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch {}
+  }
+  announce() {
+    for (const ws of this.ctx.getWebSockets()) try { ws.send("new"); } catch {}
+  }
 }
 
-const WAIT = `<!doctype html><html lang="uz"><meta charset="utf-8"><meta http-equiv="refresh" content="5">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Ishga tushmoqda</title>
-<body style="font:18px system-ui;display:grid;place-items:center;min-height:90vh;background:#0a1020;color:#e6ebf1">
-<p>Sayt ishga tushmoqda, sahifa 5 soniyada o'zi yangilanadi.</p></body></html>`;
-
 export default {
-  async fetch(request, env) {
-    try {
-      // Bitta nusxa: Telegram sessiyasi faqat bir joydan ishlatilishi kerak.
-      return await getContainer(env.DASHBOARD).fetch(request);
-    } catch (error) {
-      console.error("container", error?.name);
-      return new Response(WAIT, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url), hub = env.LIVE.get(env.LIVE.idFromName("door"));
+    if (url.pathname === "/live") {
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("WebSocket kerak", { status: 426 });
+      if (request.headers.get("Origin") !== url.origin) return new Response("Ruxsat yo'q", { status: 403 });
+      return hub.fetch(request);
     }
-  },
-  async scheduled(_event, env) {
-    const response = await getContainer(env.DASHBOARD).fetch(new Request("http://container/healthz"));
-    console.log("health", response.status, await response.text());
+    const origin = new URL(env.ORIGIN), target = new URL(url.pathname + url.search, origin);
+    const reply = await fetch(new Request(target, request), { redirect: "manual" });
+    // Telegram xabarini Vercel tekshiradi (maxfiy sarlavha bilan); u qabul qilsagina signal ketadi.
+    if (request.method === "POST" && url.pathname === "/api/bot" && reply.ok) {
+      const answer = await reply.clone().json().catch(() => ({}));
+      if (answer.action === "join" || answer.action === "leave") ctx.waitUntil(hub.announce());
+    }
+    const out = new Response(reply.body, reply), to = out.headers.get("Location");
+    if (to && new URL(to, target).origin === origin.origin) {
+      const back = new URL(to, target);
+      out.headers.set("Location", back.pathname + back.search + back.hash);
+    }
+    if (url.pathname === "/api/door") out.headers.set("X-Live", "1");
+    return out;
   },
 };

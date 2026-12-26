@@ -156,18 +156,17 @@ Sozlash: Vercel'da `CRON_SECRET` va `LOGIN_KEY` bo'lsin, keyin `/api/report?key=
 @BotFather'dan olingan bot tokenini kiriting va "Botni ochish" → **Start** ni bosing. Token va qabul qiluvchilar
 Upstash'da (`tg:report_bot`) saqlanadi; hisobotni faqat shu maxfiy havola orqali Start bosganlar oladi.
 
-### Doimiy server (Cloudflare Containers)
+### Jonli yangilanish
 
-`cloudflare/` papkasi saytni bitta doim ishlaydigan konteynerda yurgizadi (`server.py`, sahifalar o'sha `api/*.py`).
-Farqi: Telegram'ga ulanish uzilmaydi (`telegram_analiz/live.py`), yangi kirgan va chiqqanlar sahifada bir necha
-soniyada ko'rinadi. Baza (Upstash) Vercel bilan umumiy. Bitta sessiyani ikki server birga ishlatsa, Telegram uni
-bekor qiladi, shuning uchun konteyner ulanib turganda `tg:<kanal>:admin_lock` qulfini ushlab turadi; u o'chsa, ishni
-90 soniyadan keyin Vercel davom ettiradi. Kunlik hisobot ham ikkalasida bor, lekin kuniga bir marta ketadi.
+Hisobot boti kanalda admin bo'lsa, Telegram har bir kirish va chiqishni unga darhol yuboradi (`chat_member`). `api/bot.py`
+uni `tg:<kanal>:door_feed` ga yozadi, ochiq sahifa 15 soniyada bir so'raydi. Telegram ba'zan bunday xabarni o'tkazib
+yuboradi, shuning uchun asosiy manba 20 daqiqada bir o'qiladigan jurnal bo'lib qoladi.
 
-* Kerakli secretlar: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `TG_API_ID`, `TG_API_HASH`, `LOGIN_KEY` (Vercel'dagi bilan
-  aynan bir xil: `TG_API_HASH` obunachilar xeshida ham ishlatiladi). Ixtiyoriy: `CRON_SECRET`, `BOT_SETUP_KEY`,
-  `PLAN_PASSWORD`, `TG_CHANNEL`, `SITE_URL` (hisobotdagi havola).
-* Yuklash: `cd cloudflare && npm install && npx wrangler deploy` (Docker va Workers Paid tarifi kerak).
+* Webhook'ni yangilash va bot adminligini tekshirish: `/api/report?key=<LOGIN_KEY>&step=hook`.
+* **Cloudflare (Workers Free, ixtiyoriy):** `cloudflare/worker.js` saytni Vercel'dan o'tkazib beradi va yangi harakat
+  haqida ochiq sahifalarga WebSocket orqali darhol signal yuboradi. Worker'da maxfiy kalit ham, ism ham yo'q.
+  Yuklash: `cd cloudflare && npm install && npx wrangler deploy`, keyin Vercel'da `LIVE_URL` = Worker manzili va
+  `step=hook` ni qayta ochish. Worker ishlamay qolsa, `LIVE_URL` ni o'chirib `step=hook` ni yana ochish kifoya.
 
 ### Lidlar, eshik sahnasi va grafiklar
 
@@ -175,9 +174,11 @@ bekor qiladi, shuning uchun konteyner ulanib turganda `tg:<kanal>:admin_lock` qu
   sanaladi (akkaunt sessiyasi ishlatilmaydi). Bir odam davrda bir marta, birinchi "+" kuni bo'yicha. Bazaga
   (`tg:<kanal>:leads`) faqat xesh, vaqt, izoh raqami va javob bor-yo'qligi yoziladi. Telegram ism bermagan yoki sahifa
   ochilmagan holatlar saytda aytiladi, 0 deb ko'rsatilmaydi.
-* **Kim kirdi, kim chiqdi** (`telegram_analiz/door.py`, `api/door.py`): jurnaldagi yangi harakatlar animatsiya bo'lib
-  ko'rinadi. Sayt ochiq bo'lgani uchun ismlar faqat egasining brauzerida chiqadi: `/api/door?open=<door.names_token(LOGIN_KEY)>`
+* **Kim kirdi, kim chiqdi** (`telegram_analiz/door.py`, `scenes.py`, `api/door.py`): oxirgi 24 soat harakatlari uch
+  sahnadan birida ko'rinadi: *Eshik*, *Daraxt* (oy boshidan sof o'sish, to'liq daraxt = +10%), *Xona* (harorat 65% kirish
+  va chiqish, 35% 3–10 kunlik postlar ko'rilishining oldingi oyga nisbati; faslga qarab sovuq yoki issiq). Tanlov brauzerda eslab qolinadi. Sayt ochiq bo'lgani uchun ismlar faqat egasining brauzerida chiqadi: `/api/door?open=<door.names_token(LOGIN_KEY)>`
   bir marta ochiladi (`/api/door?close=1` yashiradi). Ismlar alohida kalitda 48 soat saqlanadi.
+* **Yangilash** (`report.SOFT_SCRIPT`): sahifa qayta ochilmaydi, yangi HTML orqada olinib, faqat `<main>` almashadi.
 * **Grafiklar** (`telegram_analiz/charts.py`): har birida "Chiziqli / Ustunli" tanlovi, kursor ostida qiymatlar.
 
 ## Plan bo'limi (sayt)

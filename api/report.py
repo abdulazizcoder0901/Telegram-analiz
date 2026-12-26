@@ -3,6 +3,7 @@
     GET  /api/report                         → hisobotni yuborish (Vercel cron, Authorization: Bearer <CRON_SECRET>)
     GET  /api/report?key=<LOGIN_KEY>         → botni ulash sahifasi
     GET  /api/report?key=<LOGIN_KEY>&step=status
+    GET  /api/report?key=<LOGIN_KEY>&step=hook   → webhook'ni yangilash, bot kanalda adminligini tekshirish
     POST /api/report {"key", "token"}        → bot tokenini saqlash va ulash
     POST /api/report {"key", "action": "send"} → hisobotni hozir yuborish
 """
@@ -80,15 +81,16 @@ poll();
 def handle_get(query: dict, authorization: str = "") -> tuple[int, dict | str]:
     key = (query.get("key") or [""])[0]
     cron = _secret_ok("CRON_SECRET", authorization.removeprefix("Bearer "))
+    step = (query.get("step") or [""])[0]
     if not cron and not _secret_ok("LOGIN_KEY", key):
         return 403, {"error": "Ruxsat yo'q."}
-    if not cron and (query.get("step") or [""])[0] != "status":
+    if not cron and step not in ("status", "hook"):
         return 200, PAGE.replace("__KEY__", json.dumps(key).replace("<", "\\u003c"))
     store = _store()
     if not store:
         return 503, {"error": "Baza (Upstash) ulanmagan."}
     if not cron:
-        return 200, daily.status(store)
+        return 200, daily.refresh_hook(store) if step == "hook" else daily.status(store)
     result = daily.send_report(store, once=True)
     print("[report]", json.dumps(result, ensure_ascii=False), flush=True)
     return (502 if result.get("errors") and not result["sent"] else 200), result

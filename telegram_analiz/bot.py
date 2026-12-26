@@ -9,14 +9,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Callable
 
 API = "https://api.telegram.org/bot{token}/{method}"
 COUNT_KEY = "tg:junior_academy:bot_approved"
 CHAT_KEY = "tg:bot:chat_id"
+UPDATES = ["chat_join_request", "message", "chat_member", "my_chat_member"]
 
 
 def webhook_secret(token: str) -> str:
@@ -63,6 +65,29 @@ def _allowed_chat(chat_id: int, store: Any, channel_id: str | None) -> bool:
         return True
 
 
+def member_event(update: dict, channel: str) -> dict | None:
+    """Kanaldagi o'zgarish: kirdi/chiqdi ({"t": join|leave, "at", "n"}) yoki bot admin qilindi/olindi (on|off)."""
+    own = "my_chat_member" in update
+    change = update.get("my_chat_member" if own else "chat_member") or {}
+    if str((change.get("chat") or {}).get("username") or "").lower() != channel.lower():
+        return None
+
+    def inside(member: dict | None) -> bool:
+        status = (member or {}).get("status")
+        return status in ("creator", "administrator", "member") or (status == "restricted" and bool(member.get("is_member")))
+
+    old, new = change.get("old_chat_member"), change.get("new_chat_member") or {}
+    at = datetime.fromtimestamp(change.get("date") or time.time(), timezone.utc).isoformat(timespec="seconds")
+    if own:
+        return {"t": "on" if new.get("status") == "administrator" else "off", "at": at}
+    if inside(old) == inside(new):
+        return None
+    user = new.get("user") or {}
+    name = ("@" + user["username"] if user.get("username")
+            else " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x).strip()[:60] or None)
+    return {"t": "join" if inside(new) else "leave", "at": at, "n": name}
+
+
 def handle_update(update: dict, api_call: Callable[[str, dict], dict], store: Any = None,
                   today: date | None = None, channel_id: str | None = None) -> dict:
     """Bitta update'ni qayta ishlaydi va nima qilinganini qaytaradi (log uchun)."""
@@ -94,7 +119,7 @@ def setup_webhook(api_call: Callable[[str, dict], dict], token: str, url: str) -
     result = api_call("setWebhook", {
         "url": url,
         "secret_token": webhook_secret(token),
-        "allowed_updates": ["chat_join_request", "message"],
+        "allowed_updates": UPDATES,
         "drop_pending_updates": False,
     })
     info = api_call("getWebhookInfo", {})

@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import re
 import os
@@ -283,14 +282,79 @@ class DoorTests(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self.env)
 
+    def now(self):
+        from datetime import datetime, timezone
+        return datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+
     def test_names_leave_shared_data(self):
         from telegram_analiz import door
         raw = json.loads(json.dumps(self.RAW))
         data = door.pop_names(raw)
         self.assertNotIn("@ali", json.dumps(raw))
-        self.assertEqual((data["joined"], data["left"], data["events"][0]["t"]), (1, 1, "leave"))
-        self.assertNotIn("@ali", json.dumps(door.public_view(data, False)))
-        self.assertIn("@ali", json.dumps(door.public_view(data, True)))
+        view = door.public_view(data, False, now=self.now())
+        self.assertEqual((view["joined"], view["left"], view["events"][0]["t"]), (1, 1, "leave"))
+        self.assertNotIn("@ali", json.dumps(view))
+        self.assertIn("@ali", json.dumps(door.public_view(data, True, now=self.now())))
+
+    def test_last_24_hours_and_bot_events_after_the_log(self):
+        from telegram_analiz import door
+        data = {"until": "2026-12-26T10:00:00+00:00", "events": [
+            {"t": "join", "at": "2026-12-26T09:59:00+00:00", "n": "@a"}, {"t": "leave", "at": "2026-12-25T11:59:00+00:00", "n": "@eski"}]}
+        feed = [{"t": "join", "at": "2026-12-26T11:00:00+00:00", "n": "@yangi"}, {"t": "join", "at": "2026-12-26T09:59:00+00:00", "n": "@a"}]
+        view = door.public_view(data, True, feed, True, now=self.now())
+        self.assertEqual([e["n"] for e in view["events"]], ["@yangi", "@a"])  # eskisi yo'q, takror yo'q
+        self.assertEqual((view["joined"], view["left"], view["live"]), (2, 0, True))
+
+    def test_bot_reports_channel_changes(self):
+        from telegram_analiz import bot, door
+        from telegram_analiz.history import HistoryStore, JSONStore
+
+        def update(old, new, chat="Junior_ITacademy", key="chat_member", **user):
+            return {key: {"chat": {"username": chat}, "date": 1766743200, "old_chat_member": {"status": old},
+                          "new_chat_member": {"status": new, "user": user}}}
+        event = bot.member_event(update("left", "member", username="ali"), "junior_ITacademy")
+        self.assertEqual((event["t"], event["n"]), ("join", "@ali"))
+        self.assertEqual(bot.member_event(update("member", "left", first_name="Vali"), "junior_ITacademy")["n"], "Vali")
+        self.assertIsNone(bot.member_event(update("member", "administrator", username="a"), "junior_ITacademy"))
+        self.assertIsNone(bot.member_event(update("left", "member", chat="boshqa", username="a"), "junior_ITacademy"))
+        store = JSONStore(HistoryStore("https://x", "t", opener=FakeRedis()))
+        self.assertEqual(door.load_feed(store, "junior_ITacademy"), ([], False))
+        door.push(store, "junior_ITacademy", bot.member_event(update("left", "administrator", key="my_chat_member"), "junior_ITacademy"))
+        self.assertEqual(door.load_feed(store, "junior_ITacademy"), ([], True))
+        door.push(store, "junior_ITacademy", event)
+        door.push(store, "junior_ITacademy", {"t": "off", "at": "2026-12-26T11:00:00+00:00"})
+        self.assertEqual(door.load_feed(store, "junior_ITacademy"), ([event], False))
+
+    def test_webhook_stores_member_event(self):
+        import importlib.util
+        from telegram_analiz import bot, daily, door
+        from telegram_analiz.history import HistoryStore, JSONStore
+        spec = importlib.util.spec_from_file_location("bot_api2", Path(__file__).parent.parent / "api" / "bot.py")
+        api = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(api)
+        store = JSONStore(HistoryStore("https://x", "t", opener=FakeRedis()))
+        store.set(daily.CONFIG_KEY, {"token": "5:x"})
+        body = json.dumps({"chat_member": {"chat": {"username": "junior_ITacademy"}, "date": 1766743200, "old_chat_member": {"status": "left"},
+                                           "new_chat_member": {"status": "member", "user": {"username": "ali"}}}}).encode()
+        self.assertEqual(api.handle_post({}, body, env={}, store=store)[0], 403)
+        header = {"X-Telegram-Bot-Api-Secret-Token": bot.webhook_secret("5:x")}
+        self.assertEqual(api.handle_post(header, body, env={}, store=store)[1]["action"], "join")
+        self.assertEqual(door.load_feed(store, "junior_ITacademy")[0][0]["n"], "@ali")
+
+    def test_scene_numbers(self):
+        from datetime import date, datetime
+        from telegram_analiz.loader import Message
+        mod = _load_api()
+        entry = {"raw": {"followers": {"current": 6080}}, "data_at": 1766743200}
+        self.assertEqual({k: mod.scene_base(entry, 5870, 1.2)[k] for k in ("net", "goal", "posts")}, {"net": 210, "goal": 590, "posts": 1.2})
+        self.assertNotIn("net", mod.scene_base({"raw": None}, 5870, None))
+
+        def post(i, day, views):
+            return Message(id=i, date=datetime.fromisoformat(day + "T10:00:00"), sender="K", sender_id="k", text="x", kind="message",
+                           views=views, link="")
+        posts = [post(1, "2026-12-26", 5), post(2, "2026-12-22", 600), post(3, "2026-12-20", 600), post(6, "2026-12-25", 9), post(4, "2026-12-10", 1000), post(5, "2026-12-09", 1400)]
+        self.assertEqual(mod.views_ratio(posts, date(2026, 12, 26)), 0.5)
+        self.assertIsNone(mod.views_ratio(posts[:3], date(2026, 12, 26)))
 
     def test_only_owner_link_unlocks_names(self):
         from telegram_analiz import door
@@ -311,153 +375,6 @@ class DoorTests(unittest.TestCase):
         self.assertEqual(display_name(N(username="ali", first_name="A")), "@ali")
         self.assertEqual(display_name(N(username=None, first_name="Ali", last_name="Valiyev")), "Ali Valiyev")
         self.assertIsNone(display_name(N(deleted=True, username=None)))
-
-
-class LiveTests(unittest.TestCase):
-    KEY = "tg:junior_academy:admin_lock"
-
-    def setUp(self):
-        from telegram_analiz.history import HistoryStore
-        self.redis = FakeRedis()
-        self.store = HistoryStore("https://x", "t", opener=self.redis)
-
-    def test_lock_has_one_owner(self):
-        from telegram_analiz.live import Lock, LockLost
-        now = [0.0]
-        a, b = (Lock(self.store, self.KEY, clock=lambda: now[0]) for _ in range(2))
-        self.assertTrue(a.acquire())
-        self.assertFalse(b.acquire())
-        b.release()  # birovning qulfini ochib bo'lmaydi
-        a.renew()
-        self.redis.data[self.KEY] = "boshqa"
-        with self.assertRaises(LockLost):
-            a.renew()
-        a.release()
-        self.assertEqual(self.redis.data[self.KEY], "boshqa")
-
-    def test_lock_survives_short_outage_only(self):
-        from telegram_analiz.live import LOCK_SAFE, LOCK_TTL, RENEW, Lock, LockLost
-        self.assertLess(LOCK_SAFE + RENEW, LOCK_TTL + 1)
-        now = [0.0]
-        lock = Lock(self.store, self.KEY, clock=lambda: now[0])
-        self.assertTrue(lock.acquire())
-
-        def down(*_):
-            raise OSError("tarmoq")
-        self.store._command = down
-        now[0] = 30
-        lock.renew()
-        now[0] = LOCK_SAFE + 1
-        with self.assertRaises(LockLost):
-            lock.renew()
-
-    def test_vercel_does_not_connect_while_live_holds_the_lock(self):
-        from telegram_analiz.live import Lock
-        from telegram_analiz.history import HistoryStore
-        mod = _load_api()
-        calls = []
-        mod.fetch_admin = lambda channel: calls.append(channel)
-        mod.admin_configured = lambda env=None: True
-        saved = mod.history.store_from_env
-        mod.history.store_from_env = lambda env=None: HistoryStore("https://x", "t", opener=self.redis)
-        try:
-            self.assertTrue(Lock(self.store, self.KEY).acquire())
-            mod.admin_data("junior_ITacademy", 9e9)
-        finally:
-            mod.history.store_from_env = saved
-        self.assertEqual(calls, [])
-
-
-@unittest.skipUnless(importlib.util.find_spec("telethon"), "telethon o'rnatilmagan")
-class LiveLinkTests(unittest.TestCase):
-    KEY = LiveTests.KEY
-
-    def link(self, client, sessions):
-        from telegram_analiz import live
-        from telegram_analiz.history import HistoryStore
-        self.redis = FakeRedis()
-        for name, value in (("POLL", 0.02), ("RETRY", 0.02), ("RENEW", 0.02)):
-            self.addCleanup(setattr, live, name, getattr(live, name))
-            setattr(live, name, value)
-        store = HistoryStore("https://x", "t", opener=self.redis)
-        return live.LiveLink(store, self.KEY, "junior_ITacademy", "@k", False, 1, "hash", lambda: sessions[0],
-                             make_client=lambda *a: client)
-
-    def wait(self, check):
-        import time
-        end = time.time() + 5
-        while not check():
-            self.assertLess(time.time(), end, "kutilgan holat kelmadi")
-            time.sleep(0.01)
-
-    class Client:
-        def __init__(self, authorized=True):
-            self.events, self.asked, self.authorized, self.connected = [], [], authorized, False
-
-        async def connect(self):
-            self.connected = True
-
-        async def is_user_authorized(self):
-            return self.authorized
-
-        async def get_input_entity(self, ref):
-            return ref
-
-        async def disconnect(self):
-            self.connected = False
-
-        async def iter_admin_log(self, entity, min_id=0, **_):
-            self.asked.append(min_id)
-            for ev in [e for e in self.events if e.id > min_id]:
-                yield ev
-
-    @staticmethod
-    def event(i, joined=True, hours=0):
-        from datetime import datetime, timedelta, timezone
-        from types import SimpleNamespace as N
-        from telethon import types
-        action = types.ChannelAdminLogEventActionParticipantJoin() if joined else types.ChannelAdminLogEventActionParticipantLeave()
-        return N(id=i, user_id=i, original=N(action=action), user=N(username=f"u{i}"),
-                 date=datetime.now(timezone.utc) - timedelta(hours=hours))
-
-    def test_new_member_appears_and_lock_is_released(self):
-        client = self.Client()
-        client.events = [self.event(1, hours=50), self.event(2, joined=False, hours=1)]
-        link = self.link(client, ["s1"])
-        link.start()
-        self.wait(lambda: link.ready)
-        self.assertEqual([e["n"] for e in link.scene()["events"]], ["@u2"])  # 48 soatdan eskisi yo'q
-        client.events.append(self.event(3))
-        self.wait(lambda: link.scene()["joined"] == 1)
-        scene = link.scene()
-        self.assertEqual((scene["joined"], scene["left"], scene["events"][0]["n"]), (1, 1, "@u3"))
-        self.assertIn(2, client.asked)  # faqat yangi hodisalar so'raladi
-        self.assertIn(self.KEY, self.redis.data)
-        link.stop()
-        self.assertFalse(client.connected)
-        self.assertNotIn(self.KEY, self.redis.data)
-
-    def test_disconnects_when_lock_is_taken(self):
-        client = self.Client()
-        link = self.link(client, ["s1"])
-        link.start()
-        self.wait(lambda: link.ready)
-        self.redis.data[self.KEY] = "vercel"
-        self.wait(lambda: not link.ready and not client.connected)
-        self.assertEqual(self.redis.data[self.KEY], "vercel")
-        link.stop()
-
-    def test_bad_session_is_reported_and_not_hammered(self):
-        from telegram_analiz import live
-        client = self.Client(authorized=False)
-        link = self.link(client, ["s1"])
-        link.start()
-        self.wait(lambda: link.error)
-        self.assertIn("sessiyasi yaroqsiz", link.error)
-        self.wait(lambda: self.KEY not in self.redis.data)
-        with self.assertRaises(live.ExportError):
-            link.fetch(1)
-        link.stop()
 
 
 if __name__ == "__main__":
@@ -491,7 +408,8 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertIn("data-next=", body)
         self.assertEqual(self.mod.DEFAULT_CHANNEL, "junior_ITacademy")
         self.assertIn("Junior: Telegram", body)
-        self.assertIn("↻ Yangilash", body)
+        self.assertIn("↻</i> Yangilash", body)
+        self.assertEqual(body.count("id='door'"), 0)  # admin statistikasi ulanmagan
         import html as _h
         text = _h.unescape(body)
         for label in ("Bugun", "Kecha", "7 kun", "14 kun", "30 kun", "Shu oy", "O'tgan oy",
@@ -751,11 +669,14 @@ class FakeRedis:
             h = self.data.setdefault(cmd[1], {})
             h[cmd[2]] = str(int(h.get(cmd[2], 0)) + int(cmd[3]))
             result = int(h[cmd[2]])
-        elif cmd[0] == "EVAL":  # live.Lock: faqat egasi yangilaydi yoki o'chiradi
-            mine = self.data.get(cmd[3]) == cmd[4]
-            if mine and "'del'" in cmd[1]:
-                del self.data[cmd[3]]
-            result = int(mine)
+        elif cmd[0] == "LPUSH":
+            self.data.setdefault(cmd[1], []).insert(0, cmd[2])
+            result = len(self.data[cmd[1]])
+        elif cmd[0] == "LTRIM":
+            self.data[cmd[1]] = self.data.get(cmd[1], [])[int(cmd[2]):int(cmd[3]) + 1]
+            result = "OK"
+        elif cmd[0] == "LRANGE":
+            result = self.data.get(cmd[1], [])
         elif cmd[0] == "DEL":
             result = int(self.data.pop(cmd[1], None) is not None)
         else:
@@ -1078,14 +999,14 @@ class AudienceTests(unittest.TestCase):
 
         class Client:
             def iter_admin_log(self, entity, **kw):
-                assert kw == {"min_id": 0, "join": True, "leave": True, "invite": True}
+                assert kw == {"join": True, "leave": True, "invite": True}
                 evs = [types.ChannelAdminLogEventActionParticipantJoin(),
                        types.ChannelAdminLogEventActionParticipantLeave(),
                        types.ChannelAdminLogEventActionChangeTitle(prev_value="a", new_value="b")]
 
                 async def gen():
                     for i, a in enumerate(evs):
-                        yield SimpleNamespace(id=i, original=SimpleNamespace(action=a), user_id=100 + i,
+                        yield SimpleNamespace(original=SimpleNamespace(action=a), user_id=100 + i,
                                               date=datetime(2026, 11, 11, 10, i, tzinfo=timezone.utc))
                 return gen()
         events = asyncio.run(_member_events(Client(), None, "k"))
@@ -1588,7 +1509,7 @@ class JoinBotTests(unittest.TestCase):
         self.assertEqual(status, 200)
         method, params = self.calls[0]
         self.assertEqual(method, "setWebhook")
-        self.assertEqual(params["allowed_updates"], ["chat_join_request", "message"])
+        self.assertEqual(params["allowed_updates"], ["chat_join_request", "message", "chat_member", "my_chat_member"])
         self.assertTrue(params["url"].endswith("/api/bot"))
 
 
