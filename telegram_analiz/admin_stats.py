@@ -313,7 +313,7 @@ def fetch_stats(channel: str, api_id: int, api_hash: str, session: str = "telegr
             if not await client.is_user_authorized():
                 await client.disconnect()
                 raise ExportError("Telegram sessiyasi yaroqsiz yoki bekor qilingan. "
-                                  "make_session bilan yangi TG_SESSION yarating.")
+                                  "Uni QR kod orqali qayta ulang.")
         else:
             await client.start()  # birinchi marta telefon raqam va kod so'raydi
         async with client:

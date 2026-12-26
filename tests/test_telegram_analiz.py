@@ -189,7 +189,7 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertRegex(headers["Cache-Control"], r"s-maxage=\d+$")
         self.assertIn("data-next=", body)
-        self.assertEqual(self.mod.DEFAULT_CHANNEL, "junior_academy")
+        self.assertEqual(self.mod.DEFAULT_CHANNEL, "junior_ITacademy")
         self.assertIn("Junior: Telegram", body)
         self.assertIn("↻ Yangilash", body)
         import html as _h
@@ -231,12 +231,12 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertEqual(len(self.calls), n, "shu v uchun yangi kesh ishlatiladi")
         self.assertIn(f"v={v}", body)  # tugmalar v ni olib yuradi
         # kesh "v" dan eski bo'lsa — qayta yig'iladi
-        self.mod._CACHE[("junior_academy", "+5")]["fetched"] = v - 5
+        self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] = v - 5
         self.mod.run({"preset": ["14"], "v": [str(v)]})
         self.assertGreater(len(self.calls), n)
         # yangi 20 daqiqalik oraliq boshlansa — qayta yig'iladi
         n = len(self.calls)
-        self.mod._CACHE[("junior_academy", "+5")]["fetched"] -= 1300
+        self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] -= 1300
         self.mod.run({"preset": ["14"]})
         self.assertGreater(len(self.calls), n)
 
@@ -841,7 +841,7 @@ class AdminLockTests(unittest.TestCase):
             _, _, body_b, _ = b.run({"month": ["2026-10"]})
         self.assertEqual(calls["n"], 1)  # ikkinchi nusxa o'lik sessiya bilan qayta urinmaydi
         for page in (body, body_b):
-            self.assertIn("Obunachilar statistikasi yangilanmayapti: Telegram sessiyasi yaroqsiz", page)
+            self.assertIn("Obunachilar statistikasi yangilanmayapti: Telegram ulanishi uzilgan", page)
             self.assertIn("class='tb-warn'", page)
             self.assertIn("class='card warn-card' role='alert'", page)
 
@@ -852,7 +852,7 @@ class AdminLockTests(unittest.TestCase):
                  "fetch_error": "Telegram statistikasini olib bo'lmadi: Telegram sessiyasi yaroqsiz yoki bekor qilingan."}
         msg = mod.admin_stale_warning(entry, date(2026, 11, 16))
         self.assertIn("12-noy dan beri yangilanmayapti", msg)
-        self.assertIn("TG_SESSION ni yangilash kerak", msg)
+        self.assertIn("QR kod orqali qayta ulash kerak", msg)
         fresh = {"series": {date(2026, 11, 15): {"total": 1, "joined": 1, "left": 0}}, "fetch_error": None}
         self.assertIsNone(mod.admin_stale_warning(fresh, date(2026, 11, 16)))
         self.assertIsNone(mod.admin_stale_warning(None, date(2026, 11, 16)))
@@ -1036,8 +1036,8 @@ class PrivateChannelTests(unittest.TestCase):
 
     def test_invite_hash(self):
         from telegram_analiz.admin_stats import invite_hash
-        self.assertEqual(invite_hash("https://t.me/+ZI8aT1-l_UA5MmYy"), "ZI8aT1-l_UA5MmYy")
-        self.assertEqual(invite_hash("+ZI8aT1-l_UA5MmYy"), "ZI8aT1-l_UA5MmYy")
+        self.assertEqual(invite_hash("https://t.me/+AbC1-d_EfGh12345"), "AbC1-d_EfGh12345")
+        self.assertEqual(invite_hash("+AbC1-d_EfGh12345"), "AbC1-d_EfGh12345")
         self.assertEqual(invite_hash("https://t.me/joinchat/AbCdEfGh12"), "AbCdEfGh12")
         self.assertIsNone(invite_hash("@junior_academy"))
 
@@ -1056,17 +1056,17 @@ class PrivateChannelTests(unittest.TestCase):
 
             async def __call__(self, req):
                 assert isinstance(req, functions.messages.CheckChatInviteRequest)
-                assert req.hash == "ZI8aT1-l_UA5MmYy"
+                assert req.hash == "AbC1-d_EfGh12345"
                 if not self.member:
                     return types.ChatInvite(title="Junior", photo=types.PhotoEmpty(id=0), participants_count=5849,
                                             color=0)
                 return types.ChatInviteAlready(chat=types.Channel(id=123, title="Junior IT academy",
                                                                   photo=types.ChatPhotoEmpty(), date=None,
                                                                   access_hash=999))
-        peer = asyncio.run(resolve_channel(Client(), "https://t.me/+ZI8aT1-l_UA5MmYy"))
+        peer = asyncio.run(resolve_channel(Client(), "https://t.me/+AbC1-d_EfGh12345"))
         self.assertEqual((peer.channel_id, peer.access_hash), (123, 999))
         with self.assertRaises(EE):
-            asyncio.run(resolve_channel(Client(member=False), "https://t.me/+ZI8aT1-l_UA5MmYy"))
+            asyncio.run(resolve_channel(Client(member=False), "https://t.me/+AbC1-d_EfGh12345"))
 
     def test_post_from_message_and_albums(self):
         from datetime import datetime, timezone
@@ -1129,7 +1129,7 @@ class PrivateChannelTests(unittest.TestCase):
         def no_public(*a, **kw):
             raise AssertionError("yopiq kanalda ochiq sahifa chaqirilmasligi kerak")
         mod.fetch_page = no_public
-        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+ZI8aT1-l_UA5MmYy"}):
+        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+AbC1-d_EfGh12345"}):
             status, _, body, _ = mod.run({"month": ["2026-10"]})
             _, _, js, _ = mod.run({"month": ["2026-10"], "format": ["json"]})
         self.assertEqual(status, 200)
@@ -1146,7 +1146,7 @@ class PrivateChannelTests(unittest.TestCase):
         mod, env, raw = FollowersTests._api(FollowersTests())
         raw["posts_error"] = "ChannelPrivateError: kanalga kirish yo'q"
         mod.fetch_page = lambda *a, **kw: ""
-        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+ZI8aT1-l_UA5MmYy"}):
+        with env, mock.patch.dict(os.environ, {"TG_CHANNEL": "https://t.me/+AbC1-d_EfGh12345"}):
             status, _, body, _ = mod.run({"month": ["2026-10"]})
         self.assertEqual(status, 502)
         self.assertIn("Kanal yopiq va postlarni Telegram", body)
@@ -1249,3 +1249,127 @@ class JoinBotTests(unittest.TestCase):
         self.assertEqual(method, "setWebhook")
         self.assertEqual(params["allowed_updates"], ["chat_join_request"])
         self.assertTrue(params["url"].endswith("/api/bot"))
+
+
+class RenamedChannelTests(unittest.TestCase):
+    """Kanal @junior_academy → @junior_ITacademy: nom yangi, bazadagi tarix eski kalitlarda."""
+
+    def test_names(self):
+        from telegram_analiz import history, plan
+        for raw in ("junior_academy", "@Junior_Academy", "junior_itacademy", "@junior_ITacademy"):
+            self.assertEqual(history.canonical(raw), "junior_ITacademy")
+            self.assertEqual(history.storage_name(raw), "junior_academy")
+        self.assertEqual(history.canonical("@NajotTalim"), "NajotTalim")
+        self.assertEqual(history.storage_name("@NajotTalim"), "najottalim")
+        self.assertEqual(plan.storage_key("junior_ITacademy", "2026-11"), "tg:junior_academy:plan:2026-11")
+
+    def test_old_link_opens_new_channel(self):
+        mod = _load_api()
+        page = (FIX / "channel_page.html").read_text(encoding="utf-8")
+        asked = []
+        mod.fetch_page = lambda channel, before, timeout=10: (asked.append(channel), page if before is None else "")[1]
+        _, _, js, _ = mod.run({"channel": ["@junior_academy"], "month": ["2026-10"], "format": ["json"]})
+        self.assertEqual(set(asked), {"junior_ITacademy"})
+        self.assertEqual(json.loads(js)["chat"]["username"], "junior_ITacademy")
+
+
+class SessionSourceTests(unittest.TestCase):
+    ENV = {"TG_API_ID": "1", "TG_API_HASH": "h", "TG_SESSION": "eski"}
+
+    def _run(self, fake):
+        from unittest import mock
+        from telegram_analiz.history import HistoryStore
+        mod = _load_api()
+        return mod, mock.patch.dict(os.environ, self.ENV), mock.patch.object(
+            mod.history, "store_from_env", lambda *a: HistoryStore("https://x", "t", opener=fake))
+
+    def test_qr_session_wins_over_env(self):
+        fake = FakeRedis()
+        mod, env, store = self._run(fake)
+        with env, store:
+            self.assertEqual(mod.telegram_session(), "eski")
+            fake.data["tg:session"] = json.dumps({"session": "yangi"})
+            self.assertEqual(mod.telegram_session(), "yangi")
+            os.environ.pop("TG_SESSION")
+            self.assertTrue(mod.admin_configured())
+            fake.data.clear()
+            with self.assertRaises(ExportError):
+                mod.telegram_session()
+
+    def test_no_telegram_connection_when_store_is_down(self):
+        def broken(request, timeout=None):
+            raise OSError("baza yo'q")
+        mod, env, store = self._run(broken)
+        calls = []
+        mod.fetch_admin = lambda channel: calls.append(channel)
+        with env, store:
+            entry = mod.admin_data("junior_ITacademy", 1.0)
+        self.assertEqual(calls, [])
+        self.assertIn("Baza javob bermadi", entry["error"])
+
+
+class QrLoginTests(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        from telegram_analiz.history import HistoryStore, JSONStore
+        spec = importlib.util.spec_from_file_location("api_tglogin", Path(__file__).parent.parent / "api" / "tglogin.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.fake = FakeRedis()
+        self.mod._store = lambda: JSONStore(HistoryStore("https://x", "t", opener=self.fake))
+
+    def test_key_required(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"LOGIN_KEY": ""}):
+            self.assertFalse(self.mod._authorized(""))
+        with mock.patch.dict(os.environ, {"LOGIN_KEY": "k"}):
+            self.assertFalse(self.mod._authorized("boshqa"))
+            self.assertTrue(self.mod._authorized("k"))
+
+    def test_flow_saves_session_and_clears_stale_cache(self):
+        self.assertEqual(self.mod.check()[0], 409)  # boshlanmagan
+        self.fake.data["tg:junior_academy:admin_raw"] = "{}"
+        answers = iter([({"status": "waiting", "url": "tg://login?token=a"}, "s1"),
+                        ({"status": "password"}, "s2"), ({"status": "ok", "user": "Admin"}, "s3")])
+        used = []
+        self.mod._client_run = lambda session, action: (used.append(session), next(answers))[1]
+        self.assertEqual(self.mod.start()[1]["status"], "waiting")
+        self.assertEqual(self.mod.check()[1]["status"], "password")
+        self.assertNotIn("tg:session", self.fake.data)
+        self.assertEqual(self.mod.password("p")[1]["status"], "ok")
+        self.assertEqual(used, ["", "s1", "s2"])
+        self.assertEqual(json.loads(self.fake.data["tg:session"])["session"], "s3")
+        self.assertNotIn("tg:login_pending", self.fake.data)
+        self.assertNotIn("tg:junior_academy:admin_raw", self.fake.data)
+
+    def test_export_token_states(self):
+        import asyncio
+        try:
+            from telethon import errors, types
+        except ImportError:
+            self.skipTest("telethon yo'q")
+        from telegram_analiz.tglogin import export_token
+
+        user = types.User(id=1, first_name="Admin", username="adm")
+        success = types.auth.LoginTokenSuccess(types.auth.Authorization(user=user))
+
+        class Client:
+            def __init__(self, *answers):
+                self.answers, self.dc = list(answers), None
+
+            async def __call__(self, request):
+                a = self.answers.pop(0)
+                if isinstance(a, Exception):
+                    raise a
+                return a
+
+            async def _switch_dc(self, dc):
+                self.dc = dc
+
+        go = lambda c: asyncio.run(export_token(c, 1, "h"))  # noqa: E731
+        self.assertEqual(go(Client(types.auth.LoginToken(expires=None, token=b"ab"))),
+                         {"status": "waiting", "url": "tg://login?token=YWI"})
+        c = Client(types.auth.LoginTokenMigrateTo(dc_id=4, token=b"x"), success)
+        self.assertEqual(go(c), {"status": "ok", "user": "Admin (@adm)"})
+        self.assertEqual(c.dc, 4)
+        self.assertEqual(go(Client(errors.SessionPasswordNeededError(request=None))), {"status": "password"})

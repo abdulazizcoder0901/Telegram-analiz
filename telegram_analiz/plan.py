@@ -6,6 +6,8 @@ import calendar
 from datetime import date
 from typing import Any
 
+from .history import storage_name
+
 # kalit → (nom, turi, yo'nalishi, manba)
 #   turi: "sum" — oy davomida yig'iladi (temp va prognoz hisoblanadi), "avg" — o'rtacha qiymat
 #   yo'nalishi: "up" — ko'pi yaxshi, "down" — plan yuqori chegara (kami yaxshi)
@@ -60,7 +62,7 @@ def month_progress(year: int, month: int, today: date) -> dict[str, int]:
 
 
 def storage_key(channel: str, month: str) -> str:
-    return f"tg:{channel.lstrip('@').lower()}:plan:{month}"
+    return f"tg:{storage_name(channel)}:plan:{month}"
 
 
 def _number(value: Any, field: str, allow_none: bool = True) -> float | None:

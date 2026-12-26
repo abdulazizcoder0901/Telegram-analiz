@@ -1,4 +1,4 @@
-"""Vercel serverless funksiyasi: @junior_academy dashboardi.
+"""Vercel serverless funksiyasi: @junior_ITacademy dashboardi.
 
     /api/analyze                      → oxirgi 30 kun
     /api/analyze?preset=this_month    → shu oy (today, yesterday, 7, 14, 30, this_month, last_month, all)
@@ -47,7 +47,7 @@ from telegram_analiz.report import (  # noqa: E402
 )
 from telegram_analiz.scraper import _build_chat, fetch_page, normalize_channel, parse_page, parse_tz  # noqa: E402
 
-DEFAULT_CHANNEL = "junior_academy"  # sayt ochilganda shu kanal ko'rsatiladi
+DEFAULT_CHANNEL = history.CHANNEL  # sayt ochilganda shu kanal ko'rsatiladi
 DEFAULT_PRESET = "this_month"  # sayt "Shu oy" bilan ochiladi
 TITLE = "Junior: Telegram"
 MAX_POSTS = 2500
@@ -63,8 +63,23 @@ _ADMIN: dict[str, dict] = {}
 
 
 def admin_configured(env=None) -> bool:
+    """API kalitlari bor va sessiya bo'lishi mumkin: QR orqali ulangan (bazada) yoki TG_SESSION."""
     env = os.environ if env is None else env
-    return all(env.get(k) for k in ("TG_API_ID", "TG_API_HASH", "TG_SESSION"))
+    return bool(env.get("TG_API_ID") and env.get("TG_API_HASH")
+                and (env.get("TG_SESSION") or history.store_from_env(env)))
+
+
+def telegram_session() -> str:
+    """QR orqali ulangan sessiya (bazadagi ``tg:session``), bo'lmasa TG_SESSION.
+
+    Baza xatosi yuqoriga uzatiladi: eski TG_SESSION bilan jimgina ulanib ketmasin.
+    """
+    base = history.store_from_env()
+    saved = (history.JSONStore(base).get(history.SESSION_KEY) or {}) if base else {}
+    session = saved.get("session") or os.environ.get("TG_SESSION")
+    if not session:
+        raise ExportError("Telegram sessiyasi yaroqsiz: sayt hali Telegram'ga ulanmagan.")
+    return session
 
 
 def private_channel_ref(channel: str) -> str | None:
@@ -74,10 +89,10 @@ def private_channel_ref(channel: str) -> str | None:
 
 
 def fetch_admin(channel: str) -> dict:
-    """Telegram admin statistikasi (Vercel muhitidagi TG_* kalitlari bilan)."""
+    """Telegram admin statistikasi (TG_API_* kalitlari va ulangan sessiya bilan)."""
     private = private_channel_ref(channel)
     return admin_stats.fetch_stats(private or "@" + channel, int(os.environ["TG_API_ID"]),
-                                   os.environ["TG_API_HASH"], os.environ["TG_SESSION"],
+                                   os.environ["TG_API_HASH"], telegram_session(),
                                    timeout=ADMIN_TIMEOUT, with_posts=bool(private))
 
 
@@ -109,6 +124,7 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
     Bitta sessiya kaliti bir vaqtda bir nechta serverdan ishlatilsa, Telegram uni bekor qiladi.
     Shuning uchun natija bazada umumiy saqlanadi (``tg:<kanal>:admin_raw``) va Telegram'ga faqat
     qulfni (``tg:<kanal>:admin_lock``) olgan nusxa ulanadi; qolganlari umumiy nusxani ishlatadi.
+    Baza ishlamay qulfni olib bo'lmasa, ulanilmaydi — keyingi so'rov qayta urinadi.
     """
     if not admin_configured():
         return None
@@ -118,7 +134,8 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
     previous = entry or {}
     store = history.store_from_env()
     js = history.JSONStore(store) if store else None
-    shared_key, lock_key = f"tg:{channel}:admin_raw", f"tg:{channel}:admin_lock"
+    name = history.storage_name(channel)
+    shared_key, lock_key = f"tg:{name}:admin_raw", f"tg:{name}:admin_lock"
     stored: dict = {}
     store_error = None
     shared: dict = {}
@@ -144,8 +161,9 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
         if store:
             try:
                 locked = store._command("SET", lock_key, str(int(now)), "NX", "EX", str(ADMIN_LOCK_SECONDS)) == "OK"
-            except Exception:  # noqa: BLE001 — baza ishlamasa qulfsiz davom etamiz
-                locked = True
+            except Exception as exc:  # noqa: BLE001 — qulfsiz ulanish sessiyani bekor qildirishi mumkin
+                locked = False
+                store_error = f"Baza javob bermadi: {exc}"
         if locked:
             attempted = now
             try:
@@ -203,7 +221,7 @@ def admin_stale_warning(entry: dict | None, today: date) -> str | None:
         return None
     since = f"{format_range(last, last, today)} dan beri " if last else ""
     if err and "sessiyasi yaroqsiz" in err:
-        reason = "Telegram sessiyasi yaroqsiz — TG_SESSION ni yangilash kerak (README: make_session)."
+        reason = "Telegram ulanishi uzilgan — uni QR kod orqali qayta ulash kerak."
     elif err:
         reason = err
     else:
@@ -228,7 +246,7 @@ def frozen_month_start(channel: str, year: int, month: int, series: dict, today:
         return None
     base = history.store_from_env()
     store = history.JSONStore(base) if base else None
-    db_key = f"tg:{channel}:month_start:{mk}"
+    db_key = f"tg:{history.storage_name(channel)}:month_start:{mk}"
     if store:
         try:
             saved = store.get(db_key)
@@ -388,7 +406,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
 
     tz_raw = q("tz", "+5") or "+5"
     try:
-        channel = normalize_channel(q("channel") or DEFAULT_CHANNEL)
+        channel = history.canonical(normalize_channel(q("channel") or DEFAULT_CHANNEL))
         tz = parse_tz(tz_raw)
     except ExportError as exc:
         return _error_page(str(exc), 400)

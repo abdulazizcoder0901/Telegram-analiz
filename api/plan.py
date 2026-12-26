@@ -1,6 +1,6 @@
 """Vercel funksiyasi: oylik planlarni o'qish va saqlash.
 
-    GET  /api/plan?month=2026-11[&channel=junior_academy]   → {"month", "items", "protected", "storage"}
+    GET  /api/plan?month=2026-11[&channel=junior_ITacademy]   → {"month", "items", "protected", "storage"}
     POST /api/plan   {"month": "2026-11", "items": [...], "password": "..."}
     POST /api/plan   {"action": "month_start", "month": "2026-11", "total": 5939}  (bo'sh total — avtomatik)
 
@@ -24,7 +24,7 @@ from telegram_analiz import history, plan  # noqa: E402
 from telegram_analiz.loader import ExportError  # noqa: E402
 from telegram_analiz.scraper import normalize_channel  # noqa: E402
 
-DEFAULT_CHANNEL = "junior_academy"
+DEFAULT_CHANNEL = history.CHANNEL
 MAX_BODY = 32_000
 
 
@@ -34,7 +34,7 @@ def _store():
 
 
 def _channel(value: str | None) -> str:
-    return normalize_channel(value or DEFAULT_CHANNEL)
+    return history.canonical(normalize_channel(value or DEFAULT_CHANNEL))
 
 
 def get_plan(query: dict[str, list[str]]) -> tuple[int, dict]:
@@ -86,7 +86,7 @@ def save_plan(body: bytes) -> tuple[int, dict]:
 
 
 def month_start_key(channel: str, month: str) -> str:
-    return f"tg:{channel}:month_start:{month}"
+    return f"tg:{history.storage_name(channel)}:month_start:{month}"
 
 
 def save_month_start(data: dict) -> tuple[int, dict]:

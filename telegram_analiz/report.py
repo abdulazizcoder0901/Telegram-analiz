@@ -456,8 +456,8 @@ def render_followers_block(
     head = "<section class='followers'><h2 class='sec'>Obunachilar</h2>"
     if not configured:
         return (head + "<div class='card setup'><p>Qo'shilgan va chiqib ketgan obunachilar, oy boshidagi son — "
-                "Telegram admin statistikasidan olinadi va hali ulanmagan. Vercel'ga <b>TG_API_ID</b>, "
-                "<b>TG_API_HASH</b> va <b>TG_SESSION</b> qo'shilgach shu yerda chiqadi (README: "
+                "Telegram admin statistikasidan olinadi va hali ulanmagan. Vercel'ga <b>TG_API_ID</b> va "
+                "<b>TG_API_HASH</b> qo'shilib, Telegram QR orqali ulangach shu yerda chiqadi (README: "
                 "“Obunachilar statistikasi”).</p></div></section>")
     alert = f"<div class='card warn-card' role='alert'>{esc(error)}</div>" if error else ""
     if summary is None:

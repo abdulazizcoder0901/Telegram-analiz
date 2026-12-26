@@ -25,8 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from telegram_analiz import history, tglogin  # noqa: E402
 
 PENDING_KEY = "tg:login_pending"
-SESSION_KEY = "tg:session"
-SHARED_CACHE_KEYS = ("tg:junior_academy:admin_raw", "tg:junior_academy:admin_lock")
+SESSION_KEY = history.SESSION_KEY
+SHARED_CACHE_KEYS = tuple(f"tg:{history.storage_name(history.CHANNEL)}:{k}" for k in ("admin_raw", "admin_lock"))
 
 
 def _store():
@@ -132,9 +132,10 @@ function show(d){
     st.innerHTML='Tayyor ✓ Ulangan akkaunt: '+String(d.user).replace(/[<>&]/g,'')+'. Endi <a href="/?refresh='+Date.now()+'">dashboardni oching</a>.'; st.className='ok'; }
   else { st.textContent=d.error||'Xato. Sahifani yangilang.'; st.className='bad'; }
 }
+// Navbatdagi so'rov faqat oldingisi tugagach: bitta kalit bir vaqtda ikki joydan ishlatilmasin.
 function poll(){ if(done||!form.hidden)return; fetch('/api/tglogin?step=check&key='+encodeURIComponent(KEY),{cache:'no-store'})
-  .then(function(r){return r.json();}).then(show).catch(function(){}); }
-setInterval(poll,3000);
+  .then(function(r){return r.json();}).then(show).catch(function(){}).then(function(){setTimeout(poll,3000);}); }
+setTimeout(poll,3000);
 form.addEventListener('submit',function(e){e.preventDefault(); st.textContent='Tekshirilmoqda…';
   fetch('/api/tglogin',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:KEY,password:document.getElementById('pwv').value})})

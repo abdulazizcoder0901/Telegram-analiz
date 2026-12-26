@@ -24,7 +24,7 @@ Ixtiyoriy: `telegram-analiz` buyrug'ini o'rnatish uchun `pip install -e .`.
 ## 1. Ochiq kanalni tahlil qilish
 
 ```bash
-python -m telegram_analiz @junior_academy --tz +5 --html junior_academy.html --json junior_academy.json
+python -m telegram_analiz @junior_ITacademy --tz +5 --html junior_academy.html --json junior_academy.json
 ```
 
 * `--limit 2000` — nechta oxirgi postni yig'ish (standart 1000)
@@ -36,11 +36,11 @@ python -m telegram_analiz @junior_academy --tz +5 --html junior_academy.html --j
 Ma'lumot `https://t.me/s/<kanal>` ochiq veb-sahifasidan olinadi, shuning uchun faqat
 **ochiq (public)** kanallar ishlaydi va internetda `t.me` ochilishi kerak.
 
-**Oflayn variant:** brauzerda `https://t.me/s/junior_academy` sahifasini oching, pastga
+**Oflayn variant:** brauzerda `https://t.me/s/junior_ITacademy` sahifasini oching, pastga
 aylantiring, `Ctrl+S` bilan saqlang:
 
 ```bash
-python -m telegram_analiz --saved-html sahifa.html --name junior_academy --tz +5 --html hisobot.html
+python -m telegram_analiz --saved-html sahifa.html --name junior_ITacademy --tz +5 --html hisobot.html
 ```
 
 ### Kanal hisobotida nimalar bor
@@ -56,8 +56,8 @@ python -m telegram_analiz --saved-html sahifa.html --name junior_academy --tz +5
 
 ## Veb-versiya (Vercel)
 
-Sayt ochilganda (`/`) to'g'ridan-to'g'ri **@junior_academy** dashboardi chiqadi
-(`api/analyze.py` dagi `DEFAULT_CHANNEL`). Boshqa kanal: `/api/analyze?channel=@kanal&limit=300&tz=+5`,
+Sayt ochilganda (`/`) to'g'ridan-to'g'ri **@junior_ITacademy** dashboardi chiqadi
+(`telegram_analiz/history.py` dagi `CHANNEL`; bazadagi tarix eski nom `junior_academy` kalitlarida qoladi). Boshqa kanal: `/api/analyze?channel=@kanal&limit=300&tz=+5`,
 JSON uchun `&format=json`.
 Tepada panel: Bugun / Kecha / 7 / 14 / 30 kun / Shu oy / O'tgan oy / "O'tgan oyda shu sana" tugmalari,
 oy tanlash, sanalar oralig'i, post turi va **↻ Yangilash**. Ko'rsatkichlar solishtirish davriga nisbatan
@@ -85,33 +85,28 @@ va jadvali, yangi obunachilar manbasi. Ma'lumot Telegram admin statistikasidan h
 Sozlash (bir marta):
 
 1. https://my.telegram.org → **API development tools** → `api_id` va `api_hash`.
-2. O'z kompyuteringizda sessiya kalitini yarating (telefon kodi shu yerda so'raladi):
+2. Vercel → **telegram-analiz → Settings → Environment Variables** ga qo'shing (Production):
+   `TG_API_ID`, `TG_API_HASH` va `LOGIN_KEY` (o'zingiz o'ylab topgan uzun maxfiy so'z).
+3. Vercel → **Storage → Create Database → Upstash for Redis** (bepul) → loyihaga ulang. Kunlik raqamlar
+   tarixi va Telegram ulanishi shu bazada saqlanadi. Keyin **Redeploy**.
+4. Kompyuterda `/api/tglogin?key=<LOGIN_KEY>` ni oching va kanal admini akkaunti bilan QR kodni skanerlang:
+   Telegram → Sozlamalar → Qurilmalar → **Qurilmani ulash**. Tayyor sessiya `tg:session` kalitiga yoziladi.
 
-```bash
-pip install telethon
-```
-
-```bash
-python -m telegram_analiz.make_session
-```
-
-3. Vercel → **telegram-analiz → Settings → Environment Variables** ga qo'shing:
-   `TG_API_ID`, `TG_API_HASH`, `TG_SESSION` (Production). Keyin **Redeploy**.
-4. Tarixni saqlash uchun (ixtiyoriy, tavsiya etiladi): Vercel → **Storage → Create Database →
-   Upstash for Redis** (bepul) → loyihaga ulang. Kunlik raqamlar shu bazaga yozib boriladi.
+Baza bo'lmasa eski usul ham ishlaydi: `python -m telegram_analiz.make_session` bergan kalitni `TG_SESSION` ga
+qo'yish. Bazadagi QR sessiyasi `TG_SESSION` dan ustun.
 
 Telegram bitta sessiya kaliti bir vaqtda bir nechta serverdan ishlatilsa uni bekor qiladi. Shuning uchun
 Telegram'ga faqat qulfni (`tg:<kanal>:admin_lock`, 90 soniya) olgan server nusxasi ulanadi, natija bazada
 umumiy saqlanadi (`tg:<kanal>:admin_raw`) va qolgan nusxalar shuni ishlatadi. Statistika yangilanmay
 qolsa (masalan, sessiya bekor qilingan bo'lsa), sahifa tepasida sariq ogohlantirish chiqadi; unda
-`make_session` bilan yangi `TG_SESSION` yaratib, Vercel'da almashtiring va qayta deploy qiling.
+yuqoridagi 4-qadamni takrorlang (qayta deploy kerak emas).
 
 **Yopiq kanal.** Kanal yopiq bo'lsa (ochiq @username yo'q), `t.me/s/...` sahifasi ishlamaydi. Unda Vercel'ga
 `TG_CHANNEL` = kanalning taklif havolasi (`https://t.me/+...`) qo'shing: sayt kanalni shu havola orqali topadi
 (sessiya akkaunti kanalda admin/a'zo bo'lishi kerak) va postlarni (oxirgi 120 kun), kanal nomi va obunachilar
 sonini ham admin sessiyasi orqali, statistika bilan bitta ulanishda oladi.
 
-`TG_SESSION` akkauntingizga kirish kalitidir: hech kimga bermang. Bekor qilish: Telegram →
+`LOGIN_KEY` li havola va sessiya akkauntingizga kirish kalitidir: hech kimga bermang. Bekor qilish: Telegram →
 Sozlamalar → Qurilmalar → "Junior Telegram dashboard" → Tugatish.
 
 ### Oy boshidagi son o'zgarmaydi
@@ -175,7 +170,7 @@ Shuning uchun o'z akkauntingiz bilan **o'z kompyuteringizda** ishga tushirasiz:
 3. Ishga tushiring (birinchi marta telefon raqam va Telegram yuborgan kod so'raladi):
 
 ```bash
-python -m telegram_analiz.admin_stats @junior_academy --month 2026-10 --api-id 12345 --api-hash abcdef... --html obunachilar.html --save-json admin_stats.json
+python -m telegram_analiz.admin_stats @junior_ITacademy --month 2026-10 --api-id 12345 --api-hash abcdef... --html obunachilar.html --save-json admin_stats.json
 ```
 
 Natija: oy boshidagi va oxiridagi obunachilar, qo'shilganlar, chiqib ketganlar, sof o'zgarish,

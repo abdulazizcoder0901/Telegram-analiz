@@ -1,9 +1,9 @@
 """Buyruq qatori interfeysi.
 
 Misollar:
-    python -m telegram_analiz @junior_academy --html hisobot.html
+    python -m telegram_analiz @junior_ITacademy --html hisobot.html
     python -m telegram_analiz result.json --chat "Guruh nomi" --json stats.json
-    python -m telegram_analiz --saved-html sahifa1.html sahifa2.html --name junior_academy
+    python -m telegram_analiz --saved-html sahifa1.html sahifa2.html --name junior_ITacademy
 """
 
 from __future__ import annotations

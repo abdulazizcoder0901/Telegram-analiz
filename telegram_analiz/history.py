@@ -14,6 +14,25 @@ import urllib.request
 from datetime import date
 from typing import Any, Callable
 
+CHANNEL = "junior_ITacademy"  # asosiy kanal: https://t.me/junior_ITacademy
+SESSION_KEY = "tg:session"  # QR orqali ulangan Telegram sessiyasi (api/tglogin.py yozadi)
+STORAGE_NAME = "junior_academy"  # kanal oldin shu nomda edi; bazadagi tarix shu kalitlarda yotadi
+
+
+def canonical(channel: str) -> str:
+    """Kanalning eski nomi va har xil katta-kichik yozuvi → hozirgi nomi.
+
+    @junior_academy nomini endi boshqa kanal olgan, shuning uchun eski havolalar yangi nomga o'tkaziladi.
+    """
+    name = channel.strip().lstrip("@")
+    return CHANNEL if name.lower() in (CHANNEL.lower(), STORAGE_NAME) else name
+
+
+def storage_name(channel: str) -> str:
+    """Baza kalitlari uchun nom: asosiy kanal nomi o'zgarsa ham tarix, planlar va jurnal o'z joyida qoladi."""
+    name = canonical(channel)
+    return STORAGE_NAME if name == CHANNEL else name.lower()
+
 
 class HistoryStore:
     def __init__(self, url: str, token: str, opener: Callable | None = None):
@@ -36,7 +55,7 @@ class HistoryStore:
 
     @staticmethod
     def _key(channel: str) -> str:
-        return f"tg:{channel.lstrip('@').lower()}:daily"
+        return f"tg:{storage_name(channel)}:daily"
 
     def load(self, channel: str) -> dict[date, dict[str, Any]]:
         flat = self._command("HGETALL", self._key(channel)) or []
@@ -119,7 +138,7 @@ class MemberLog:
 
     @staticmethod
     def _keys(channel: str) -> tuple[str, str]:
-        ch = channel.lstrip("@").lower()
+        ch = storage_name(channel)
         return f"tg:{ch}:members", f"tg:{ch}:members_since"
 
     def record(self, channel: str, events: list[dict[str, str]], now_iso: str) -> int:
