@@ -341,6 +341,13 @@ class DoorTests(unittest.TestCase):
         self.assertEqual(api.handle_post(header, body, env={}, store=store)[1]["action"], "join")
         self.assertEqual(door.load_feed(store, "junior_ITacademy")[0][0]["n"], "@ali")
 
+    def test_scenes_play_without_buttons(self):
+        from telegram_analiz import door
+        card = door.render({"net": 1, "goal": 50, "at": "", "posts": None})
+        self.assertEqual([card.count(f"data-m='{m}'") for m in ("door", "tree", "room")], [1, 1, 1])
+        self.assertNotIn("dr-stop", card + door.CSS)
+        self.assertEqual(card.split("<script")[0].count("<div"), card.split("<script")[0].count("</div>"))
+
     def test_scene_numbers(self):
         from datetime import date, datetime
         from telegram_analiz.loader import Message

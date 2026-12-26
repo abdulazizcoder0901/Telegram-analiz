@@ -164,7 +164,8 @@ yuboradi, shuning uchun asosiy manba 20 daqiqada bir o'qiladigan jurnal bo'lib q
 
 * Webhook'ni yangilash va bot adminligini tekshirish: `/api/report?key=<LOGIN_KEY>&step=hook`.
 * **Cloudflare (Workers Free, ixtiyoriy):** `cloudflare/worker.js` saytni Vercel'dan o'tkazib beradi va yangi harakat
-  haqida ochiq sahifalarga WebSocket orqali darhol signal yuboradi. Worker'da maxfiy kalit ham, ism ham yo'q.
+  haqida ochiq sahifalarga WebSocket orqali darhol signal yuboradi. Har 20 daqiqada saytni
+  o'zi ochib, ma'lumotni yangilatadi. Worker'da maxfiy kalit ham, ism ham yo'q.
   Yuklash: `cd cloudflare && npm install && npx wrangler deploy`, keyin Vercel'da `LIVE_URL` = Worker manzili va
   `step=hook` ni qayta ochish. Worker ishlamay qolsa, `LIVE_URL` ni o'chirib `step=hook` ni yana ochish kifoya.
 

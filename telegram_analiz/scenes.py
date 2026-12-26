@@ -67,9 +67,9 @@ def room() -> str:
 CSS = """
 .sc{position:absolute;inset:0;z-index:4}.sc[hidden]{display:none}.sc svg,.sc canvas{display:block;width:100%;height:100%;position:relative}
 .dr-tabs{margin-left:auto}.door .cx-h{flex-wrap:wrap;row-gap:10px}
-.sc-chip{position:absolute;left:50%;top:14px;z-index:6;transform:translate(-50%,-14px);opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.3,1.5,.5,1);display:grid;padding:6px 14px;border-radius:11px;background:var(--pop);border:1px solid var(--line);box-shadow:0 10px 24px -10px #0009;text-align:center;white-space:nowrap;font-size:12.5px;line-height:1.3;pointer-events:none}
+.sc-chip{position:absolute;width:max-content;max-width:64%;left:50%;top:14px;z-index:6;transform:translate(-50%,-14px);opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.3,1.5,.5,1);display:grid;padding:6px 14px;border-radius:11px;background:var(--pop);border:1px solid var(--line);box-shadow:0 10px 24px -10px #0009;text-align:center;white-space:nowrap;font-size:12.5px;line-height:1.3;pointer-events:none}
 .sc-chip.on{opacity:1;transform:translate(-50%,0)}.sc-chip b{font-size:15px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.sc-chip span{font-weight:600;color:var(--good)}.sc-chip.leave span{color:var(--bad)}
-.dr-scene[data-m=tree] .dr-stop,.dr-scene[data-m=room] .dr-stop{top:auto;bottom:10px}.dr-scene[data-m=room] .sc-chip{top:74px;left:55%}
+.dr-scene[data-m=room] .sc-chip{top:74px;left:55%}
 .tr-sky{position:absolute;inset:0;background:linear-gradient(#bfe0fa,#eaf5fd 80%)}
 .sc-tree.s-spring .tr-sky{background:linear-gradient(#bfe3f7,#fdeef3 80%)}.sc-tree.s-autumn .tr-sky{background:linear-gradient(#cfdfee,#fbe9d3 80%)}.sc-tree.s-winter .tr-sky{background:linear-gradient(#cddcec,#f1f6fb 80%)}
 .sc-room{--rm-wall:#e6edf6;--rm-frame:#fff;--rm-rug:#d9b48f;--rm-chair:#d9854b;--rm-chair2:#c06f38}

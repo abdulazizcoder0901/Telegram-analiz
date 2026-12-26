@@ -126,10 +126,7 @@ def render(base: dict[str, Any] | None = None) -> str:
             "<path d='M30 62C28 40 14 34 8 20c14 2 21 14 23 28C32 30 38 14 50 8c2 18-10 30-17 54Z' fill='var(--dr-leafc)'/>"
             "<path d='M17 60h27l-4 26H21Z' fill='var(--dr-pot)'/></svg></div>"
             f"<div class='dr-p' hidden><div class='dr-tag'><b></b><span></span></div>{_person()}</div>"
-            f"{scenes.tree()}{scenes.room()}<div class='sc-chip'><b></b><span></span></div>"
-            "<button type='button' class='dr-stop' hidden aria-pressed='false' aria-label=\"Animatsiyani to'xtatish\">"
-            "<svg viewBox='0 0 16 16' width='14' height='14' fill='currentColor' aria-hidden='true'>"
-            "<path class='i1' d='M4 3h3v10H4zM9 3h3v10H9z'/><path class='i2' d='M5 3l8 5-8 5z'/></svg></button></div>"
+            f"{scenes.tree()}{scenes.room()}<div class='sc-chip'><b></b><span></span></div></div>"
             "<p class='dr-msg'>Yuklanmoqda…</p></div>"
             "<ol class='dr-list' aria-label=\"So'nggi harakatlar\"></ol></div>"
             "<p class='muted note dr-note'></p></div>" + scenes.SCRIPT + SCRIPT)
@@ -177,25 +174,23 @@ CSS = """
 .dr-tag b{font-size:15px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.dr-tag span{color:var(--good);font-weight:600}.leave .dr-tag span{color:var(--bad)}
 .dr-p.say{z-index:4}.dr-p.say .dr-tag{opacity:1;transform:translateX(-50%)}
 .dr-msg{margin:10px 2px 0;min-height:21px;font-size:14px;font-weight:600;line-height:1.5}
-.dr-stop{position:absolute;right:10px;top:10px;z-index:7;width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:var(--pop);color:var(--fg);cursor:pointer}
-.dr-stop[hidden]{display:none}.dr-stop .i2,.dr-stop[aria-pressed=true] .i1{display:none}.dr-stop[aria-pressed=true] .i2{display:inline}
 .dr-list{list-style:none;margin:0;padding:0;height:320px;overflow-y:auto;scrollbar-width:thin;display:grid;align-content:start;gap:2px}
 .dr-list button{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:9px;align-items:center;width:100%;min-height:40px;padding:4px 9px;border:0;border-radius:10px;background:none;color:var(--fg);font:500 14px var(--font-body);text-align:left;cursor:pointer}
 .dr-list button:hover{background:var(--well)}.dr-list button[aria-current=true]{background:var(--chip)}
-.dr-list button:focus-visible,.dr-stop:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
+.dr-list button:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
 .dr-list i{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font:700 14px var(--font-num);color:var(--good);background:color-mix(in srgb,var(--good) 16%,transparent)}
 .dr-list .leave i{color:var(--bad);background:color-mix(in srgb,var(--bad) 16%,transparent)}
 .dr-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dr-list time{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.stopped .dr-p *{animation-play-state:paused!important}
+.still .dr-p *{animation-play-state:paused!important}
 @media (max-width:760px){.dr-body{grid-template-columns:minmax(0,1fr)}.dr-list{height:176px}.dr-frame,.dr-light{left:10%}.dr-sign,.dr-p{left:calc(10% + 54px)}.dr-plant{left:auto;right:3%;opacity:.9}.dr-lamp{left:70%}}
 @media (prefers-reduced-motion:reduce){.door *{animation:none!important;transition:none!important}}
 """ + scenes.CSS
 
 SCRIPT = r"""<script data-once>(function(){
 var d=document.getElementById('door');if(!d)return;
-var $=function(q){return d.querySelector(q);},scene=$('.dr-scene'),p=$('.dr-p'),list=$('.dr-list'),msg=$('.dr-msg'),stop=$('.dr-stop'),
+var $=function(q){return d.querySelector(q);},scene=$('.dr-scene'),p=$('.dr-p'),list=$('.dr-list'),msg=$('.dr-msg'),
     MS=['yan','fev','mar','apr','may','iyun','iyul','avg','sen','okt','noy','dek'],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,
-    ev=[],btns=[],queue=[],timer=0,ready=false,busy=false,run=0,paused=false,visible=false,anim=null,
+    ev=[],btns=[],queue=[],timer=0,ready=false,busy=false,run=0,visible=false,anim=null,
     J=0,L=0,mode='door',chip=$('.sc-chip'),sc={};
 var LOOK=[['#3b82d6','#2f6bb3','#26364f'],['#e0803a','#bf6728','#2c3a55'],['#2f9e78','#247d5f','#3a3550'],['#8a63c9','#6f4dab','#26364f'],['#d4567a','#b04263','#32415c'],['#e3b23c','#bf9229','#2c3a55']],
     HAIR=['#2b1d16','#4a2f20','#15151c','#6b4327'],SKIN=['#f0c3a0','#e0a982','#c98d66'];
@@ -205,11 +200,11 @@ function when(iso,full){var t=new Date(iso),n=new Date(),h=two(t.getHours())+':'
   return t.toDateString()===n.toDateString()&&!full?h:t.getDate()+'-'+MS[t.getMonth()]+' '+h;}
 function name(e){return e.n||(e.t==='join'?'Yangi obunachi':'Obunachi');}
 function wait(ms,id){return new Promise(function(ok,no){(function tick(left){
-  if(id!==run)return no();if(left<=0)return ok();setTimeout(function(){tick(paused||!visible||document.hidden?left:left-100);},Math.min(100,left));})(ms);});}
+  if(id!==run)return no();if(left<=0)return ok();setTimeout(function(){tick(!visible||document.hidden?left:left-100);},Math.min(100,left));})(ms);});}
 function go(from,to,ms,id,ease){
   if(calm){p.style.transform=to.transform||'';p.style.opacity=to.opacity==null?1:to.opacity;return Promise.resolve();}
   var a=anim=p.animate([from,to],{duration:ms,easing:ease||'linear',fill:'forwards'});
-  if(paused||!visible)a.pause();
+  if(!visible)a.pause();
   return a.finished.then(function(){if(id!==run)throw 0;});}
 function T(x,y,s){return 'translate('+x+'px,'+y+'px) scale('+s+')';}
 function seen(v){try{if(v)localStorage.setItem('door-seen',v);return localStorage.getItem('door-seen');}catch(e){return null;}}
@@ -219,27 +214,26 @@ function state(){
   var q=d.dataset,known=q.net!=='',flow=(J-L)/Math.max(J+L,1),net=known?+q.net:J-L,goal=known?+q.goal:100,posts=q.posts===''?null:+q.posts,f=clamp(.5+flow*1.25);
   if(known)ev.forEach(function(e){if(q.at&&e.at>q.at)net+=e.t==='join'?1:-1;});
   return {known:known,net:net,goal:goal,level:clamp(net/goal),flow:flow,posts:posts,comfort:.65*f+.35*(posts===null?f:clamp(posts-.5))};}
-var api={wait:wait,calm:calm,state:state,alive:function(){return visible&&!paused&&!document.hidden;},
+var api={wait:wait,calm:calm,state:state,alive:function(){return visible&&!document.hidden;},
   say:function(e){chip.className='sc-chip on '+e.t;chip.querySelector('b').textContent=name(e);chip.querySelector('span').textContent=(e.t==='join'?'→ kirdi · ':'← chiqib ketdi · ')+when(e.at);},
   hush:function(){chip.classList.remove('on');}};
 ['tree','room'].forEach(function(k){sc[k]=JRS[k](d.querySelector('[data-s='+k+']'),api);});
 sc.door={show:function(){},hide:function(){p.hidden=true;scene.classList.remove('open');},wake:function(){},base:function(){},play:doorPlay,
   text:function(){return 'Yangi odam kirsa yoki chiqsa, shu yerda ko\'rinadi. Oxirgisi: '+when(ev[0].at);}};
-function buttons(){stop.hidden=mode==='door'?!busy:calm;}
 function choose(m,save){
   if(!sc[m])m='door';run++;busy=false;api.hush();sc[mode].hide();mode=m;scene.dataset.m=m;
   d.querySelectorAll('.sc').forEach(function(x){x.hidden=x.dataset.s!==m;});
   d.querySelectorAll('.dr-tabs button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.m===m);});
   if(save)try{localStorage.setItem('door-scene',m);}catch(e){}
   btns.forEach(function(b){b.setAttribute('aria-current','false');});
-  sc[m].show();buttons();idle();note();sync();}
+  sc[m].show();idle();note();sync();}
 d.querySelectorAll('.dr-tabs button').forEach(function(b){b.addEventListener('click',function(){if(b.dataset.m!==mode)choose(b.dataset.m,true);});});
 // Sahna o'zi aylanmaydi: faqat yangi kirgan va chiqqanlarni ko'rsatadi, keyin tinch turadi.
 function next(){if(queue.length)return play(queue.shift());
-  busy=false;buttons();scene.classList.remove('open');btns.forEach(function(b){b.setAttribute('aria-current','false');});idle();}
+  busy=false;scene.classList.remove('open');btns.forEach(function(b){b.setAttribute('aria-current','false');});idle();}
 function idle(){if(ready)msg.textContent=ev.length||mode!=='door'?sc[mode].text(state()):'Oxirgi 24 soatda harakat qayd etilmagan';}
 function play(e){
-  busy=true;buttons();
+  busy=true;
   if(!seen()||e.at>seen())seen(e.at);
   var id=++run,i=ev.indexOf(e);
   btns.forEach(function(b,j){b.setAttribute('aria-current',j===i);});
@@ -275,10 +269,8 @@ function doorPlay(e,id){
   }
   return seq.then(function(){walk(false);p.hidden=true;});
 }
-function sync(){sc[mode].wake();if(anim&&anim.playState!=='finished'&&anim.playState!=='idle'){if(paused||!visible)anim.pause();else anim.play();}
-  if(visible&&!paused&&!busy&&queue.length)next();}
-stop.addEventListener('click',function(){paused=!paused;stop.setAttribute('aria-pressed',paused);
-  stop.setAttribute('aria-label',paused?'Animatsiyani davom ettirish':"Animatsiyani to'xtatish");d.classList.toggle('stopped',paused);still();sync();});
+function sync(){sc[mode].wake();if(anim&&anim.playState!=='finished'&&anim.playState!=='idle'){if(!visible)anim.pause();else anim.play();}
+  if(visible&&!busy&&queue.length)next();}
 function still(){d.classList.toggle('still',!api.alive());}
 document.addEventListener('visibilitychange',function(){still();sync();});
 new IntersectionObserver(function(x){visible=x[0].isIntersecting;still();sync();},{threshold:.2}).observe(scene);
@@ -303,7 +295,7 @@ function take(j){
     ev.forEach(function(e){var li=document.createElement('li'),b=document.createElement('button'),ic=document.createElement('i'),n=document.createElement('span'),t=document.createElement('time');
       b.type='button';b.className=e.t;ic.textContent=e.t==='join'?'+':'−';n.textContent=name(e);t.textContent=when(e.at);t.dateTime=e.at;
       b.setAttribute('aria-label',name(e)+(e.t==='join'?' kirdi, ':' chiqib ketdi, ')+when(e.at,true));b.setAttribute('aria-current',e===cur);
-      b.append(ic,n,t);b.addEventListener('click',function(){if(paused)stop.click();queue=[];play(e);});li.append(b);list.append(li);btns.push(b);});
+      b.append(ic,n,t);b.addEventListener('click',function(){queue=[];play(e);});li.append(b);list.append(li);btns.push(b);});
     list.scrollTop=top;}
   list.hidden=!ev.length;$('.dr-body').style.gridTemplateColumns=ev.length?'':'1fr';
   names=j.names;note();
@@ -328,8 +320,9 @@ d.addEventListener('base',function(){pull().catch(function(){});});
 load().then(function(j){
   ready=j.ready;take(j);if(j.live)later();
   var m='door';try{m=localStorage.getItem('door-scene')||m;}catch(e){}
-  // Shu brauzer oxirgi marta ko'rganidan keyingi harakatlar, eskisidan yangisiga (ko'pi bilan 10 ta). Birinchi ochilishda oxirgi 2 tasi.
-  var last=seen(),fresh=last?ev.filter(function(e){return e.at>last;}).length:Math.min(2,ev.length);
+  // Shu brauzer oxirgi marta ko'rganidan keyingi harakatlar, eskisidan yangisiga (ko'pi bilan 10 ta).
+  // Yangisi bo'lmasa, oxirgi 2 tasi: sahna har ochilganda o'zi o'ynaydi.
+  var last=seen(),fresh=Math.max(ev.filter(function(e){return last&&e.at>last;}).length,Math.min(2,ev.length));
   queue=ev.slice(0,Math.min(fresh,10)).reverse();choose(m);
   if(!j.ready)msg.textContent="Harakatlar keyingi yangilanishdan keyin chiqadi";
 }).catch(function(){msg.textContent="Harakatlarni yuklab bo'lmadi. Sahifani yangilang.";});

@@ -25,6 +25,12 @@ export class Live extends DurableObject {
 }
 
 export default {
+  // Har 20 daqiqada: saytni hech kim ochmasa ham Vercel yangi ma'lumotni yig'ib qo'yadi.
+  async scheduled(event, env) {
+    const reply = await fetch(new URL("/api/analyze", env.ORIGIN));
+    await reply.body?.cancel();
+    if (!reply.ok) throw new Error(`Yangilanmadi: ${reply.status}`);
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), hub = env.LIVE.get(env.LIVE.idFromName("door"));
     if (url.pathname === "/live") {
