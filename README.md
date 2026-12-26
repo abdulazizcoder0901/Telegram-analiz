@@ -156,6 +156,19 @@ Sozlash: Vercel'da `CRON_SECRET` va `LOGIN_KEY` bo'lsin, keyin `/api/report?key=
 @BotFather'dan olingan bot tokenini kiriting va "Botni ochish" → **Start** ni bosing. Token va qabul qiluvchilar
 Upstash'da (`tg:report_bot`) saqlanadi; hisobotni faqat shu maxfiy havola orqali Start bosganlar oladi.
 
+### Doimiy server (Cloudflare Containers)
+
+`cloudflare/` papkasi saytni bitta doim ishlaydigan konteynerda yurgizadi (`server.py`, sahifalar o'sha `api/*.py`).
+Farqi: Telegram'ga ulanish uzilmaydi (`telegram_analiz/live.py`), yangi kirgan va chiqqanlar sahifada bir necha
+soniyada ko'rinadi. Baza (Upstash) Vercel bilan umumiy. Bitta sessiyani ikki server birga ishlatsa, Telegram uni
+bekor qiladi, shuning uchun konteyner ulanib turganda `tg:<kanal>:admin_lock` qulfini ushlab turadi; u o'chsa, ishni
+90 soniyadan keyin Vercel davom ettiradi. Kunlik hisobot ham ikkalasida bor, lekin kuniga bir marta ketadi.
+
+* Kerakli secretlar: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `TG_API_ID`, `TG_API_HASH`, `LOGIN_KEY` (Vercel'dagi bilan
+  aynan bir xil: `TG_API_HASH` obunachilar xeshida ham ishlatiladi). Ixtiyoriy: `CRON_SECRET`, `BOT_SETUP_KEY`,
+  `PLAN_PASSWORD`, `TG_CHANNEL`, `SITE_URL` (hisobotdagi havola).
+* Yuklash: `cd cloudflare && npm install && npx wrangler deploy` (Docker va Workers Paid tarifi kerak).
+
 ### Lidlar, eshik sahnasi va grafiklar
 
 * **Lidlar** (`telegram_analiz/leads.py`): post ostida "+" yoki "➕" yozgan odamlar Telegram'ning ochiq izohlar sahifasidan
