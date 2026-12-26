@@ -9,7 +9,10 @@
       "maxDuration": 60
     },
     "api/bot.py": {
-      "maxDuration": 10
+      "maxDuration": 60
+    },
+    "api/report.py": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
@@ -22,6 +25,10 @@
     {
       "path": "/api/analyze?refresh=1&format=json",
       "schedule": "17 2 * * *"
+    },
+    {
+      "path": "/api/report",
+      "schedule": "0 4 * * *"
     }
   ]
 }

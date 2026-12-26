@@ -94,7 +94,7 @@ def setup_webhook(api_call: Callable[[str, dict], dict], token: str, url: str) -
     result = api_call("setWebhook", {
         "url": url,
         "secret_token": webhook_secret(token),
-        "allowed_updates": ["chat_join_request"],
+        "allowed_updates": ["chat_join_request", "message"],
         "drop_pending_updates": False,
     })
     info = api_call("getWebhookInfo", {})

@@ -147,6 +147,15 @@ odatdagidan ko'p chiqish bo'lgan kunlar va o'sha kungi postlar, sotuvga oid post
 post chiqqandan keyingi 3 soatdagi chiqishlar va eng ko'p chiqish soati. Bu isbot emas, nimani sinab
 ko'rishni ko'rsatadi.
 
+## Kunlik hisobot (Telegram bot)
+
+Har kuni Toshkent vaqti bilan 09:00–09:59 orasida (Vercel Hobby cron aniq daqiqani kafolatlamaydi) bot kechagi kun
+natijasini yuboradi: qo'shildi, chiqib ketdi, jami, postlar va ko'rishlar, oy boshidan natija va plan bajarilishi.
+
+Sozlash: Vercel'da `CRON_SECRET` va `LOGIN_KEY` bo'lsin, keyin `/api/report?key=<LOGIN_KEY>` sahifasida
+@BotFather'dan olingan bot tokenini kiriting va "Botni ochish" → **Start** ni bosing. Token va qabul qiluvchilar
+Upstash'da (`tg:report_bot`) saqlanadi; hisobotni faqat shu maxfiy havola orqali Start bosganlar oladi.
+
 ## Plan bo'limi (sayt)
 
 "Asosiy" va "Tavsiyalar" orasidagi **Plan** bo'limida har oy uchun maqsadlar kiritiladi va fakt bilan

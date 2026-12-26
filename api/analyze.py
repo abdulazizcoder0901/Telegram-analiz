@@ -547,7 +547,9 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
                            "text": (p.get("text") or "")[:160], "link": p.get("link")}
                           for p in sorted(in_range, key=lambda p: -(p["comments"] or 0))[:15]],
         }
+    stale = admin_stale_warning(admin_entry, today)
     if q("format") == "json":
+        result["warnings"] = [stale] if stale else []
         if compare:
             result["compare"] = {k: compare.get(k) for k in ("totals", "channel")}
         return 200, "application/json; charset=utf-8", to_json(result), cache_headers
@@ -568,7 +570,6 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     cov = coverage_warning(chat, filters, today, complete=entry["complete"])
     if cov:
         warnings.append(cov)
-    stale = admin_stale_warning(admin_entry, today)
     if stale:
         warnings.append(stale)
 

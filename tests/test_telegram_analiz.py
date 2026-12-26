@@ -1247,7 +1247,7 @@ class JoinBotTests(unittest.TestCase):
         self.assertEqual(status, 200)
         method, params = self.calls[0]
         self.assertEqual(method, "setWebhook")
-        self.assertEqual(params["allowed_updates"], ["chat_join_request"])
+        self.assertEqual(params["allowed_updates"], ["chat_join_request", "message"])
         self.assertTrue(params["url"].endswith("/api/bot"))
 
 
@@ -1373,3 +1373,112 @@ class QrLoginTests(unittest.TestCase):
         self.assertEqual(go(c), {"status": "ok", "user": "Admin (@adm)"})
         self.assertEqual(c.dc, 4)
         self.assertEqual(go(Client(errors.SessionPasswordNeededError(request=None))), {"status": "password"})
+
+
+class DailyReportTests(unittest.TestCase):
+    DATA = {
+        "chat": {"subscribers": 6080}, "filters": {"from": "2026-12-25"}, "warnings": [],
+        "totals": {"messages": 2, "reactions": 8}, "channel": {"total_views": 1358},
+        "followers": {"days": [{"date": "2026-12-25", "total": 6050, "joined": 138, "left": 74, "net": 64}]},
+        "plan_context": {"month": "2026-12", "days_total": 31, "days_elapsed": 26, "actuals": {
+            "posts": 26, "avg_views": 1433, "joined": 1246, "left": 1036, "net": 210}},
+    }
+
+    def setUp(self):
+        from telegram_analiz.history import HistoryStore, JSONStore
+        self.fake = FakeRedis()
+        self.store = JSONStore(HistoryStore("https://x", "t", opener=self.fake))
+        self.calls, self.webhook, self.fail = [], "", False
+
+    def factory(self, token):
+        def call(method, params):
+            self.calls.append((method, params))
+            if method == "getMe":
+                return {"ok": token == "1:good", "result": {"username": "jr_bot"}}
+            if method == "getWebhookInfo":
+                return {"ok": True, "result": {"url": self.webhook}}
+            return {"ok": not (self.fail and method == "sendMessage"), "description": "blocked"}
+        return call
+
+    def sent(self):
+        return [p for m, p in self.calls if m == "sendMessage"]
+
+    def test_text(self):
+        from telegram_analiz.daily import build_text
+        text = build_text(self.DATA, [{"metric": "joined", "plan": 2000},
+                                      {"metric": "custom", "name": "Lid <A>", "plan": 110, "actual": 11}])
+        for part in ("25-dekabr hisoboti", "Qo'shildi: <b>138</b>", "Chiqib ketdi: <b>74</b>", "<b>+64</b>", "6 050",
+                     "Postlar: <b>2</b>", "1 358", "<b>1 246</b> / 2 000 (62%), kuniga yana 151 kerak",
+                     "Lid &lt;A&gt;: <b>11</b> / 110 (10%), kuniga yana 20 kerak"):
+            self.assertIn(part, text)
+        self.assertIn("plan kiritilmagan", build_text(self.DATA, []))
+
+    def test_text_without_stats_does_not_invent_numbers(self):
+        from telegram_analiz.daily import build_text
+        text = build_text(dict(self.DATA, followers={"days": []}, warnings=["Telegram ulanishi uzilgan"]), [])
+        self.assertNotIn("Qo'shildi: <b>", text)
+        self.assertIn("olinmadi", text)
+        self.assertIn("Telegram ulanishi uzilgan", text)
+
+    def test_connect_start_and_daily_send(self):
+        from telegram_analiz import daily
+        with self.assertRaises(daily.ReportError):
+            daily.connect(self.store, "yomon", self.factory)
+        self.webhook = "https://chatplace.example/hook"
+        with self.assertRaises(daily.ReportError):  # boshqa xizmatning boti buzilmaydi
+            daily.connect(self.store, "1:good", self.factory)
+        self.assertNotIn("setWebhook", [m for m, _ in self.calls])
+        self.webhook = ""
+        st = daily.connect(self.store, " 1:good ", self.factory)
+        self.assertEqual((st["bot"], st["chats"]), ("jr_bot", 0))
+        self.assertNotIn("1:good", json.dumps(st))
+        code = st["link"].split("start=")[1]
+
+        def msg(text, chat=7, kind="private"):
+            return daily.handle_message({"chat": {"id": chat, "type": kind}, "text": text}, self.store, self.factory,
+                                        lambda: self.DATA)
+        for bad in ("/start", "/start boshqa", "/start ў", "salom"):
+            self.assertEqual(msg(bad)["action"], "ignored")
+        self.assertEqual(msg(f"/start {code}", kind="group")["action"], "ignored")
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(msg(f"/start {code}"), {"action": "connected", "sent": 1, "errors": []})
+        self.assertEqual(msg(f"/start {code}")["action"], "already_connected")
+        self.assertEqual(len(self.sent()), 2)  # tasdiq + birinchi hisobot
+        self.assertEqual(daily.connect(self.store, "1:good", self.factory)["chats"], 1)  # qayta ulashda saqlanadi
+
+        go = lambda: daily.send_report(self.store, self.factory, lambda: self.DATA, once=True)  # noqa: E731
+        self.fail = True
+        self.assertEqual(go()["sent"], 0)
+        self.fail = False
+        self.assertEqual(go()["sent"], 1)  # xatodan keyin qayta urinish mumkin
+        self.assertEqual(go()["sent"], 0)  # bir kunda ikki marta yuborilmaydi
+
+    def _api(self, name):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("api_x", Path(__file__).parent.parent / "api" / name)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_endpoint_authorization(self):
+        from unittest import mock
+        mod = self._api("report.py")
+        mod._store = lambda: self.store
+        with mock.patch.dict(os.environ, {"CRON_SECRET": "", "LOGIN_KEY": ""}):
+            self.assertEqual(mod.handle_get({}, "Bearer ")[0], 403)
+        with mock.patch.dict(os.environ, {"CRON_SECRET": "c", "LOGIN_KEY": "k"}):
+            self.assertEqual(mod.handle_get({}, "Bearer x")[0], 403)
+            self.assertEqual(mod.handle_post(b'{"key":"x","action":"send"}')[0], 403)
+            self.assertEqual(mod.handle_get({}, "Bearer c")[1]["sent"], 0)
+            self.assertIn("Kunlik hisobot boti", mod.handle_get({"key": ["k"]})[1])
+            self.assertEqual(mod.handle_get({"key": ["k"], "step": ["status"]})[1], {"bot": None, "chats": 0})
+
+    def test_webhook_accepts_report_bot(self):
+        from telegram_analiz import bot, daily
+        mod = self._api("bot.py")
+        daily.connect(self.store, "1:good", self.factory)
+        body = json.dumps({"message": {"chat": {"id": 7, "type": "private"}, "text": "/start x"}}).encode()
+        post = lambda token: mod.handle_post({"X-Telegram-Bot-Api-Secret-Token": bot.webhook_secret(token)}, body,  # noqa: E731
+                                             env={}, api_factory=self.factory, store=self.store)
+        self.assertEqual(post("1:good"), (200, {"ok": True, "action": "ignored"}))
+        self.assertEqual(post("2:other")[0], 403)

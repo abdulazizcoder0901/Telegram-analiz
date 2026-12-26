@@ -1,4 +1,4 @@
-"""Telegram webhook: kanalga qo'shilish so'rovlarini darhol tasdiqlaydi.
+"""Telegram webhook: qo'shilish so'rovlarini tasdiqlaydi va hisobot qabul qiluvchisini (/start) ulaydi.
 
 Muhit o'zgaruvchilari:
   TG_BOT_TOKEN   — @BotFather bergan token (bot kanalda "Foydalanuvchilarni qo'shish" huquqli admin)
@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from telegram_analiz import bot, history  # noqa: E402
+from telegram_analiz import bot, daily, history  # noqa: E402
 
 WEBHOOK_URL = "https://telegram-analiz-ten.vercel.app/api/bot"
 
@@ -29,15 +29,24 @@ def _store():
 
 def handle_post(headers, body: bytes, env=None, api_factory=None, store=None):
     env = os.environ if env is None else env
+    header = headers.get("X-Telegram-Bot-Api-Secret-Token")
     token = env.get("TG_BOT_TOKEN", "")
-    if not bot.secret_ok(token, headers.get("X-Telegram-Bot-Api-Secret-Token")):
+    if not bot.secret_ok(token, header):  # hisobot boti (tokeni bazada)
+        token = ((store.get(daily.CONFIG_KEY) if store else None) or {}).get("token", "")
+    if not bot.secret_ok(token, header):
         return 403, {"ok": False}
     try:
         update = json.loads(body.decode("utf-8") or "{}")
     except ValueError:
         return 200, {"ok": True, "action": "bad_json"}
-    api_call = (api_factory or bot.make_api)(token)
-    outcome = bot.handle_update(update, api_call, store, channel_id=env.get("TG_CHANNEL_ID"))
+    factory = api_factory or bot.make_api
+    if store and isinstance(update, dict) and update.get("message"):
+        try:
+            outcome = daily.handle_message(update["message"], store, factory)
+        except Exception as exc:  # noqa: BLE001 — 200 qaytmasa Telegram xabarni qayta-qayta yuboradi
+            outcome = {"action": "error", "error": type(exc).__name__}
+    else:
+        outcome = bot.handle_update(update, factory(token), store, channel_id=env.get("TG_CHANNEL_ID"))
     print("bot:", json.dumps(outcome))
     return 200, {"ok": True, **outcome}
 
