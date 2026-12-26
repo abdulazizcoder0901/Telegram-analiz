@@ -54,7 +54,7 @@ def _plan_lines(items: list[dict], ctx: dict[str, Any]) -> list[str]:
         meta = plan.METRICS.get(item.get("metric")) or plan.METRICS["custom"]
         custom = item.get("metric") == "custom"
         fact = item.get("actual") if custom else ctx["actuals"].get(item["metric"])
-        label = html.escape((item.get("name") if custom else "") or meta["label"])
+        label = html.escape((item.get("name") if custom else "") or meta["label"], quote=False)
         line = f"• {label}: <b>{_n(fact)}</b> / {_n(target)}"
         if fact is not None and meta["dir"] == "up":
             line += f" ({max(0, round(100 * fact / target))}%)"
@@ -67,7 +67,7 @@ def _plan_lines(items: list[dict], ctx: dict[str, Any]) -> list[str]:
 
 def build_text(data: dict[str, Any], items: list[dict]) -> str:
     day = date.fromisoformat(data["filters"]["from"])
-    month = MONTHS_FULL[day.month]
+    month = MONTHS_FULL[day.month].capitalize()
     row = next((r for r in (data.get("followers") or {}).get("days") or [] if r["date"] == day.isoformat()), None)
     out = [f"📊 <b>Junior IT: {day.day}-{month.lower()} hisoboti</b>", ""]
     if row and row.get("joined") is not None:
@@ -91,7 +91,7 @@ def build_text(data: dict[str, Any], items: list[dict]) -> str:
     lines = _plan_lines(items, ctx)
     out += ["", "🎯 <b>Plan</b>", *(lines or [f"{month} uchun plan kiritilmagan (saytda Plan bo'limi)."])]
     for warning in data.get("warnings") or []:
-        out += ["", "⚠️ " + html.escape(warning)]
+        out += ["", "⚠️ " + html.escape(warning, quote=False)]
     out += ["", f'<a href="{SITE}">Dashboardni ochish</a>']
     return "\n".join(out)
 
