@@ -16,6 +16,7 @@ from __future__ import annotations
 import html
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
@@ -58,6 +59,7 @@ ACTION = "/api/analyze"
 
 # (kanal, tz) → {"fetched": epoch, "posts": {id: Message}, "info": dict, "complete": bool}
 _CACHE: dict[tuple[str, str], dict] = {}
+_COLLECT_LOCK = threading.Lock()  # bitta nusxa bir vaqtda bir nechta so'rovni bajarishi mumkin
 # kanal → {"fetched": epoch, "raw": dict|None, "series": {date: row}, "error": str|None}
 _ADMIN: dict[str, dict] = {}
 
@@ -353,8 +355,29 @@ def collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: floa
     """Postlarni ``since`` sanasigacha yig'adi; keshdagi postlardan davom etadi.
 
     Kesh ``min_fetched`` dan oldin olingan bo'lsa (yangi 20 daqiqalik oraliq boshlangan yoki
-    "Yangilash" bosilgan), hammasi Telegram'dan qaytadan yig'iladi.
+    "Yangilash" bosilgan), hammasi Telegram'dan qaytadan yig'iladi. Parallel so'rovlar navbat bilan
+    yig'adi: aks holda biri qo'shgan postlarni ikkinchisi "yangisi yo'q — tarix tugadi" deb tushunadi.
     """
+    with _COLLECT_LOCK:
+        return _collect(channel, tz_raw, tz, since, min_fetched, deadline)
+
+
+def _older_page(channel: str, before: int, tz, had_more: bool, deadline: float) -> tuple[list, bool]:
+    """(postlar, yana eskisi bormi). t.me vaqtincha bo'sh sahifa qaytarsa qayta so'raydi."""
+    for attempt in range(3):
+        page = fetch_page(channel, before, timeout=10)
+        posts, _ = parse_page(page, channel, tz)
+        if posts or not had_more or time.monotonic() > deadline:
+            break
+        time.sleep(0.5 * (attempt + 1))
+    return posts, has_older(page) if posts else had_more
+
+
+def has_older(page: str) -> bool:
+    return 'rel="prev"' in page or "data-before=" in page
+
+
+def _collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: float, deadline: float) -> dict:
     key = (channel, tz_raw)
     entry = _CACHE.get(key)
     now = time.time()
@@ -363,7 +386,8 @@ def collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: floa
         posts, info = parse_page(page, channel, tz)
         if not posts and not info.get("title"):
             raise ExportError(f"@{channel} topilmadi yoki ochiq kanal emas.")
-        entry = {"fetched": now, "posts": {m.id: m for m in posts}, "info": info, "complete": not posts}
+        entry = {"fetched": now, "posts": {m.id: m for m in posts}, "info": info, "complete": not posts,
+                 "more": has_older(page)}
         _CACHE[key] = entry
 
     while (
@@ -376,10 +400,11 @@ def collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: floa
         if oldest_id <= 1:
             entry["complete"] = True
             break
-        posts, _ = parse_page(fetch_page(channel, oldest_id, timeout=10), channel, tz)
+        posts, entry["more"] = _older_page(channel, oldest_id, tz, entry["more"], deadline)
         new = [m for m in posts if m.id not in entry["posts"]]
         if not new:
-            entry["complete"] = True
+            # Oldingi sahifa "yana bor" degan bo'lsa, bu tugash emas — Telegram javob bermadi: natija chala.
+            entry["complete"] = not entry["more"]
             break
         for m in new:
             entry["posts"][m.id] = m
@@ -548,8 +573,11 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
                           for p in sorted(in_range, key=lambda p: -(p["comments"] or 0))[:15]],
         }
     stale = admin_stale_warning(admin_entry, today)
+    warnings = [w for w in (coverage_warning(chat, filters, today, complete=entry["complete"]), stale) if w]
+    if since and not entry["complete"] and oldest is not None and oldest > since:
+        cache_headers = {"Cache-Control": "no-store"}  # chala natija CDN'da qolmasin
     if q("format") == "json":
-        result["warnings"] = [stale] if stale else []
+        result["warnings"] = warnings
         if compare:
             result["compare"] = {k: compare.get(k) for k in ("totals", "channel")}
         return 200, "application/json; charset=utf-8", to_json(result), cache_headers
@@ -565,13 +593,6 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         meta.append(f"<i class='dot'></i>obunachilar <b>{chat.subscribers:,}</b>".replace(",", " "))
     meta.append(f"postlar <b>{shown}</b>")
     meta.append(f"keyingi yangilanish <b>{_clock(next_update, tz)}</b>")
-
-    warnings = []
-    cov = coverage_warning(chat, filters, today, complete=entry["complete"])
-    if cov:
-        warnings.append(cov)
-    if stale:
-        warnings.append(stale)
 
     base = {"tz": tz_raw}
     if channel != DEFAULT_CHANNEL:

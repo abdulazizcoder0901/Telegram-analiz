@@ -1482,3 +1482,59 @@ class DailyReportTests(unittest.TestCase):
                                              env={}, api_factory=self.factory, store=self.store)
         self.assertEqual(post("1:good"), (200, {"ok": True, "action": "ignored"}))
         self.assertEqual(post("2:other")[0], 403)
+
+
+class CollectTests(unittest.TestCase):
+    """Postlar to'liq yig'ilishi: parallel so'rovlar va t.me ning vaqtincha bo'sh javobi."""
+
+    def setUp(self):
+        from datetime import datetime, timedelta
+        from telegram_analiz.loader import Message
+        self.mod = _load_api()
+        self.empty, self.calls = 0, 0
+
+        def post(i):  # id 1..60, kuniga bitta
+            return Message(id=i, date=datetime(2026, 10, 1) + timedelta(days=i), sender="K", sender_id="k",
+                           text="x", kind="message")
+
+        def fetch(channel, before, timeout=10):
+            import time as _t
+            self.calls += 1
+            _t.sleep(0.005)
+            if before and self.empty:
+                self.empty -= 1
+                return ""
+            top = (before or 61) - 1
+            low = max(1, top - 9)
+            return f"{low}-{top}" + (' rel="prev"' if low > 1 else "")
+
+        def parse(page, channel, tz):
+            if not page:
+                return [], {}
+            low, top = (int(x) for x in page.split()[0].split("-"))
+            return [post(i) for i in range(low, top + 1)], {"title": "K"}
+        self.mod.fetch_page, self.mod.parse_page = fetch, parse
+        self.mod.time = __import__("types").SimpleNamespace(time=__import__("time").time, sleep=lambda s: None,
+                                                            monotonic=__import__("time").monotonic)
+
+    def collect(self):
+        import time
+        return self.mod.collect("k_kanal", "+5", None, None, 1.0, time.monotonic() + 20)
+
+    def test_parallel_requests_get_full_history(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as pool:
+            entries = [f.result() for f in [pool.submit(self.collect) for _ in range(6)]]
+        self.assertEqual({len(e["posts"]) for e in entries}, {60})
+        self.assertEqual(self.calls, 6)  # har sahifa bir marta olinadi
+
+    def test_temporary_empty_page_is_retried(self):
+        self.empty = 2
+        entry = self.collect()
+        self.assertEqual((len(entry["posts"]), entry["complete"]), (60, True))
+
+    def test_persistent_empty_page_is_not_reported_as_complete(self):
+        self.empty = 3
+        entry = self.collect()
+        self.assertEqual((len(entry["posts"]), entry["complete"]), (10, False))
+        self.assertEqual(len(self.collect()["posts"]), 60)  # keyingi so'rov davom ettiradi
