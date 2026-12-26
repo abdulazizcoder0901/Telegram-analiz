@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from . import charts
 from .loader import ExportError
 from .report import _n, _page, _table
 
@@ -42,6 +43,19 @@ def member_hash(user_id: int, key: str | None) -> str:
 
     secret = (key or "telegram-analiz").encode()
     return _hmac.new(secret, str(user_id).encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def display_name(user: Any) -> str | None:
+    """Eshik sahnasi uchun: @username, bo'lmasa ism-familiya."""
+    if user is None or getattr(user, "deleted", False):
+        return None
+    username = getattr(user, "username", None)
+    if not username:  # bir nechta username'li akkauntlar
+        username = next((u.username for u in getattr(user, "usernames", None) or [] if getattr(u, "active", False)), None)
+    if username:
+        return "@" + username
+    full = " ".join(x for x in (getattr(user, "first_name", None), getattr(user, "last_name", None)) if x)
+    return " ".join(full.split())[:40] or None
 
 
 def join_source(action: Any) -> str:
@@ -83,6 +97,10 @@ async def _member_events(client, entity, hash_key: str | None) -> list[dict[str,
                 "at": when.astimezone(timezone.utc).isoformat(timespec="seconds")}
         if source:
             item["s"] = source
+        if not type(action).__name__.endswith("ParticipantInvite"):  # u yerda ev.user — qo'shgan admin
+            name = display_name(getattr(ev, "user", None))
+            if name:
+                item["n"] = name  # umumiy keshga yozilmaydi: door.pop_names ajratib oladi
         events.append(item)
     return events
 
@@ -542,87 +560,6 @@ def apply_start(summary: dict[str, Any], start_total: float | None, recorded_on:
 
 # ---------------------------------------------------------------- hisobot
 
-def _svg_diverging(labels: list[str], up: list[float], down: list[float], height: int = 220) -> str:
-    n = len(labels)
-    if not n:
-        return ""
-    width = max(640, n * 22)
-    mx = max(max(up, default=0), max(down, default=0)) or 1
-    top, bottom = 14, 24
-    half = (height - top - bottom) / 2
-    mid = top + half
-    bw = width / n
-    bar = min(bw * 0.7, 30)
-    out = [f'<svg viewBox="-52 0 {width + 68} {height}" class="chart div" role="img">',
-           f'<line x1="0" x2="{width}" y1="{mid}" y2="{mid}" class="axis"/>']
-    step = 1 if n <= 16 else -(-n // 10)
-    for i, (lab, u, d) in enumerate(zip(labels, up, down)):
-        x = i * bw + (bw - bar) / 2
-        hu, hd = half * u / mx, half * d / mx
-        out.append(f'<rect class="up" x="{x:.1f}" y="{mid - hu:.1f}" width="{bar:.1f}" height="{hu:.1f}" rx="2">'
-                   f'<title>{html.escape(lab)}: +{_n(u)}</title></rect>')
-        out.append(f'<rect class="down" x="{x:.1f}" y="{mid:.1f}" width="{bar:.1f}" height="{hd:.1f}" rx="2">'
-                   f'<title>{html.escape(lab)}: −{_n(d)}</title></rect>')
-        if i % step == 0:
-            out.append(f'<text x="{i * bw + bw / 2:.1f}" y="{height - 6}" class="lbl">{html.escape(lab)}</text>')
-    out.append(f'<text x="-8" y="{top + 8}" class="lbl end">+{_n(mx)}</text>')
-    out.append(f'<text x="-8" y="{mid + 3}" class="lbl end">0</text>')
-    out.append(f'<text x="-8" y="{height - bottom}" class="lbl end">−{_n(mx)}</text>')
-    out.append("</svg>")
-    return "".join(out)
-
-
-def _svg_line(labels: list[str], values: list[float], height: int = 200) -> str:
-    pts = [(i, v) for i, v in enumerate(values) if v is not None]
-    if len(pts) < 2:
-        return ""
-    n = len(labels)
-    width = max(640, n * 22)
-    lo, hi = min(v for _, v in pts), max(v for _, v in pts)
-    if hi == lo:
-        hi, lo = hi + 1, lo - 1
-    pad = (hi - lo) * 0.1
-    lo, hi = lo - pad, hi + pad
-    top, bottom = 14, 24
-    inner = height - top - bottom
-    bw = width / n
-
-    def xy(i, v):
-        return i * bw + bw / 2, top + inner * (1 - (v - lo) / (hi - lo))
-
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in (xy(i, v) for i, v in pts))
-    x0, _ = xy(pts[0][0], pts[0][1])
-    x1, y1 = xy(pts[-1][0], pts[-1][1])
-    area = f"{x0:.1f},{top + inner} {line} {x1:.1f},{top + inner}"
-    out = [f'<svg viewBox="-52 0 {width + 68} {height}" class="chart line" role="img">']
-    for frac in (0, 0.5, 1):
-        y = top + inner * frac
-        val = hi - (hi - lo) * frac
-        out.append(f'<line x1="0" x2="{width}" y1="{y:.1f}" y2="{y:.1f}" class="grid"/>'
-                   f'<text x="-8" y="{y + 3:.1f}" class="lbl end">{_n(round(val))}</text>')
-    out.append(f'<polygon points="{area}" class="area"/><polyline points="{line}" class="stroke"/>')
-    out.append(f'<circle cx="{x1:.1f}" cy="{y1:.1f}" r="4" class="dot"><title>{_n(pts[-1][1])}</title></circle>')
-    step = 1 if n <= 16 else -(-n // 10)
-    for i, lab in enumerate(labels):
-        if i % step == 0:
-            out.append(f'<text x="{i * bw + bw / 2:.1f}" y="{height - 6}" class="lbl">{html.escape(lab)}</text>')
-    out.append("</svg>")
-    return "".join(out)
-
-
-EXTRA_CSS = """
-:root{--up:#1f8a5b;--down:#c8463b}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--up:#4cc38a;--down:#ef7a6f}}
-:root[data-theme="dark"]{--up:#4cc38a;--down:#ef7a6f}
-.chart.div rect.up{fill:var(--up)}.chart.div rect.down{fill:var(--down)}
-.chart .axis{stroke:var(--line);stroke-width:1}.chart .grid{stroke:var(--line);stroke-dasharray:3 4}
-.chart.line .stroke{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
-.chart.line .area{fill:var(--accent);fill-opacity:.12}.chart.line .dot{fill:var(--accent)}
-.kpi .v.up{color:var(--up)}.kpi .v.down{color:var(--down)}
-.legend{display:flex;gap:16px;font-size:13px;color:var(--muted);margin:0 0 8px}
-.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-"""
-
 MONTHS_UZ = ["", "yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust",
              "sentabr", "oktabr", "noyabr", "dekabr"]
 
@@ -631,6 +568,22 @@ def _signed(v: float | None) -> str:
     if v is None:
         return "—"
     return ("+" if v > 0 else "−" if v < 0 else "") + _n(abs(int(v)))
+
+
+def follower_charts(rows: list[dict[str, Any]]) -> list[str]:
+    """Jami obunachilar va kunlik qo'shilgan/chiqqanlar grafiklari."""
+    days = [date.fromisoformat(r["date"]) for r in rows]
+    labels, titles = [charts.day_label(d) for d in days], [charts.day_title(d) for d in days]
+    net = [_signed(r["net"]) if r["net"] is not None else "" for r in rows]
+    out = [
+        charts.chart_card("total", "Jami obunachilar", labels, [charts.series("obunachi", [r["total"] for r in rows])],
+                          mode="line", titles=titles, extra=[{"n": "shu kuni", "v": net}], from_min=True),
+        charts.chart_card("flow", "Har kuni qo'shilgan va chiqib ketgan", labels,
+                          [charts.series("Qo'shildi", [r["joined"] for r in rows], "up", "+"),
+                           charts.series("Chiqib ketdi", [r["left"] for r in rows], "down", "−", neg=True)],
+                          titles=titles, extra=[{"n": "sof", "v": net}]),
+    ]
+    return [c for c in out if c]
 
 
 def to_html(raw: dict[str, Any], s: dict[str, Any]) -> str:
@@ -671,17 +624,7 @@ def to_html(raw: dict[str, Any], s: dict[str, Any]) -> str:
         f"Eng ko'p chiqib ketgan kun: {s['peak_left_day']['date']} (−{_n(int(s['peak_left_day']['left'] or 0))}).</li>"
         + "".join(f"<li class='muted'>{esc(n)}</li>" for n in notes) + "</ul></div>"
     )
-    labels = [r["date"][8:10] for r in s["days"]]
-    body.append(
-        "<div class='card'><h2>Kunlik qo'shilgan va chiqib ketganlar</h2>"
-        "<div class='legend'><span><i style='background:var(--up)'></i>Qo'shildi</span>"
-        "<span><i style='background:var(--down)'></i>Chiqib ketdi</span></div>"
-        + _svg_diverging(labels, [r["joined"] or 0 for r in s["days"]], [r["left"] or 0 for r in s["days"]])
-        + "</div>"
-    )
-    line = _svg_line(labels, [r["total"] for r in s["days"]])
-    if line:
-        body.append("<div class='card'><h2>Jami obunachilar</h2>" + line + "</div>")
+    body += follower_charts(s["days"])
     body.append("<div class='card'><h2>Kunlar bo'yicha</h2>" + _table(
         ["Sana", "Jami", "Qo'shildi", "Chiqdi", "Sof"],
         [[r["date"], int(r["total"]) if r["total"] is not None else "—",
@@ -693,8 +636,7 @@ def to_html(raw: dict[str, Any], s: dict[str, Any]) -> str:
         if en.get("total"):
             body.append(f"<p class='muted'>Bildirishnomasi yoqilgan obunachilar: "
                         f"{100 * en['part'] / en['total']:.1f}%.</p>")
-    page = _page(title, body)
-    return page.replace("</style>", EXTRA_CSS + "</style>", 1)
+    return _page(title, body)
 
 
 def to_text(raw: dict[str, Any], s: dict[str, Any]) -> str:

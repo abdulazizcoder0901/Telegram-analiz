@@ -19,13 +19,13 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlencode, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from telegram_analiz import admin_stats, audience, churn, history, plan  # noqa: E402
+from telegram_analiz import admin_stats, audience, churn, door, history, leads, plan  # noqa: E402
 from telegram_analiz.analyzer import analyze  # noqa: E402
 from telegram_analiz.filters import (  # noqa: E402
     MONTHS_FULL,
@@ -41,6 +41,7 @@ from telegram_analiz.report import (  # noqa: E402
     CSS,
     render_churn_card,
     render_followers_block,
+    render_leads_block,
     render_plan_panel,
     render_toolbar,
     to_html,
@@ -170,6 +171,12 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
             attempted = now
             try:
                 raw = fetch_admin(channel)
+                scene = door.pop_names(raw)  # ismlar umumiy keshga tushmaydi
+                if js and "member_events" in raw and not raw.get("member_events_error"):
+                    try:
+                        door.save(js, channel, scene)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[door] yozib bo'lmadi: {type(exc).__name__}", flush=True)
                 data_at, fetch_error, new_events = now, None, True
                 fresh = admin_stats.daily_series(raw)
                 if store:
@@ -331,6 +338,50 @@ def followers_section(entry: dict | None, start: date | None, end: date | None, 
     return block, summary
 
 
+LEAD_LOOKBACK = 14  # davrdan shuncha kun oldingi postlarga ham davr ichida "+" yozilishi mumkin
+
+
+def lead_rows(channel: str, entry: dict, since: date | None, today: date, min_fetched: float) -> dict:
+    store = history.store_from_env()
+    earliest = since - timedelta(days=LEAD_LOOKBACK) if since else None
+    posts = [m for m in entry["posts"].values() if earliest is None or m.date.date() >= earliest]
+    return leads.refresh(history.JSONStore(store) if store else None, channel, posts, today, min_fetched,
+                         key=os.environ.get("TG_API_HASH"))
+
+
+def leads_section(data: dict, entry: dict, chat, filters, start: date | None, end: date | None,
+                  comp: tuple | None, plan_range: tuple, today: date, tz) -> tuple:
+    """(davr, solishtirish davri, plan oyi lidlari, ogohlantirish). Izohlari o'qilmagan post bo'lsa, son "kamida"."""
+    posts = entry["posts"]
+    only = {m.id for m in filter_range(chat, None, None, filters.types).messages} if filters.types else None
+
+    def gaps(a: date | None, b: date | None, ids: set) -> int:
+        return sum(1 for i in ids if i in posts and (not b or posts[i].date.date() <= b)
+                   and (not a or posts[i].date.date() >= a - timedelta(days=LEAD_LOOKBACK)))
+
+    def known(a: date | None) -> bool:  # shu davrgacha postlar yig'ilganmi
+        oldest = _oldest_date(entry)
+        return entry["complete"] or (a is not None and oldest is not None and oldest <= a)
+
+    missing = gaps(start, end, data["missing"])
+    stale = gaps(start, end, data["stale"])
+    cur = None
+    if data["posts"] or not data["missing"]:
+        cur = leads.summarize(data, start, end, tz, posts, only) | {"partial": bool(missing)}
+    prev = None
+    if comp and known(comp[0]) and not gaps(*comp, data["missing"]):
+        prev = leads.summarize(data, *comp, tz, posts, only)
+    month = None
+    if known(plan_range[0]) and not gaps(*plan_range, data["missing"]):
+        month = leads.summarize(data, *plan_range, tz, posts)["total"]
+    warning = None
+    if missing:
+        warning = f"{missing} ta postning izohlari hali o'qilmadi, lidlar soni to'liq emas. Birozdan keyin sahifani yangilang."
+    elif stale:
+        warning = f"{stale} ta postning izohlari yangilanmadi, eng oxirgi lidlar ko'rinmayotgan bo'lishi mumkin."
+    return cur, prev, month, warning
+
+
 def _error_page(message: str, status: int) -> tuple[int, str, str]:
     body = (
         "<!doctype html><html lang='uz'><head><meta charset='utf-8'>"
@@ -465,6 +516,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     min_fetched = now if refresh else max(slot_start(now), version)
 
     started = time.monotonic()
+    lead_data = None
     if private_channel_ref(channel) and admin_configured():
         # Yopiq kanal: ochiq veb-sahifa yo'q — postlar ham admin sessiyasi orqali (bitta ulanishda).
         admin_entry = admin_data(channel, min_fetched)
@@ -484,6 +536,8 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
                     msg += (" Kanal yopiq bo'lsa, Vercel'ga TG_CHANNEL (kanalning taklif havolasi) qo'shing — "
                             "postlar admin sessiyasi orqali olinadi.")
                 return _error_page(msg, 404 if "topilmadi" in str(exc) else 502)
+            # Post ostidagi "+" lar ham Telegram javobini kutish bilan parallel o'qiladi.
+            lead_data = lead_rows(channel, entry, since, today, min_fetched)
             admin_entry = admin_future.result()
 
     if refresh:
@@ -531,6 +585,19 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         result["churn"] = {k: v for k, v in churn_ins.items() if k != "spikes"} | {
             "spikes": [{k: v for k, v in sp.items() if k != "posts"} for sp in churn_ins.get("spikes", [])]}
 
+    # Lidlar: post ostidagi "+" lar. Ochiq izoh sahifasi bo'lmasa (yopiq kanal) bo'lim chiqmaydi.
+    leads_html, plan_leads, lead_warning = "", None, None
+    if lead_data is not None:
+        cur, lead_prev, plan_leads, lead_warning = leads_section(lead_data, entry, chat, filters, start, end, comp,
+                                                                 (plan_start, plan_end), today, tz)
+        last = min(end or today, today)
+        elapsed = (last - start).days + 1 if start and start <= last else 0
+        leads_html = render_leads_block(cur, lead_prev, start, last, elapsed)
+        if cur is not None:
+            result["leads"] = cur
+        if lead_warning:
+            cache_headers = {"Cache-Control": "no-store"}
+
     # Plan bo'limi uchun shu oyning avtomatik faktlari.
     plan_posts = analyze(filter_range(chat, plan_start, plan_end), top_n=1)
     plan_followers = None
@@ -546,7 +613,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         "month": plan.month_key(plan_y, plan_m),
         "month_label": f"{plan_y} {MONTHS_FULL[plan_m]}",
         **plan.month_progress(plan_y, plan_m, today),
-        "actuals": plan.actuals_for_month(plan_posts, plan_followers),
+        "actuals": plan.actuals_for_month(plan_posts, plan_followers, plan_leads),
         "admin": admin_entry is not None,
         "metrics": plan.METRICS,
         "suggested": plan.SUGGESTED,
@@ -573,7 +640,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
                           for p in sorted(in_range, key=lambda p: -(p["comments"] or 0))[:15]],
         }
     stale = admin_stale_warning(admin_entry, today)
-    warnings = [w for w in (coverage_warning(chat, filters, today, complete=entry["complete"]), stale) if w]
+    warnings = [w for w in (coverage_warning(chat, filters, today, complete=entry["complete"]), stale, lead_warning) if w]
     if since and not entry["complete"] and oldest is not None and oldest > since:
         cache_headers = {"Cache-Control": "no-store"}  # chala natija CDN'da qolmasin
     if q("format") == "json":
@@ -630,7 +697,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         next_ts=int(next_update),
     )
     page = to_html(result, top_html=toolbar, show_header=False, compare=compare, web=True,
-                   main_top_html=followers_html, plan_html=render_plan_panel(plan_ctx),
+                   main_top_html=followers_html + leads_html + "<h2 class='sec'>Postlar</h2>", plan_html=render_plan_panel(plan_ctx),
                    tips_top_html=render_churn_card(churn_ins))
     return 200, "text/html; charset=utf-8", page, cache_headers
 

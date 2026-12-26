@@ -16,6 +16,7 @@ METRICS: dict[str, dict[str, str]] = {
     "net": {"label": "Sof o'sish (obunachi)", "kind": "sum", "dir": "up", "source": "admin"},
     "left": {"label": "Chiqib ketganlar (ko'pi bilan)", "kind": "sum", "dir": "down", "source": "admin"},
     "end_total": {"label": "Obunachilar soni (oy oxiriga)", "kind": "level", "dir": "up", "source": "admin"},
+    "leads": {"label": "Lidlar (post ostidagi +)", "kind": "sum", "dir": "up", "source": "posts"},
     "posts": {"label": "Postlar soni", "kind": "sum", "dir": "up", "source": "posts"},
     "views": {"label": "Ko'rishlar jami", "kind": "sum", "dir": "up", "source": "posts"},
     "avg_views": {"label": "O'rtacha ko'rish (post)", "kind": "avg", "dir": "up", "source": "posts"},
@@ -103,13 +104,15 @@ def clean_items(items: Any) -> list[dict[str, Any]]:
     return out
 
 
-def actuals_for_month(result: dict[str, Any] | None, followers: dict[str, Any] | None) -> dict[str, Any]:
+def actuals_for_month(result: dict[str, Any] | None, followers: dict[str, Any] | None,
+                      leads: int | None = None) -> dict[str, Any]:
     """analyze() natijasi va obunachilar xulosasidan avtomatik faktlar (yo'q bo'lsa None)."""
     t = (result or {}).get("totals") or {}
     ch = (result or {}).get("channel") or {}
     has_posts = result is not None
     f = followers or {}
     return {
+        "leads": leads,
         "posts": t.get("messages", 0) if has_posts else None,
         "views": ch.get("total_views", 0) if has_posts else None,
         "avg_views": ch.get("avg_views") if has_posts and t.get("messages") else None,

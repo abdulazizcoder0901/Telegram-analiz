@@ -83,11 +83,17 @@ def build_text(data: dict[str, Any], items: list[dict]) -> str:
     out.append("")
     out.append(f"📝 Postlar: <b>{posts}</b>" + (f" · 👁 {_n(channel.get('total_views'))} ko'rish · "
                                                f"❤️ {_n(totals.get('reactions'))} reaksiya" if posts else " (post chiqmagan)"))
+    leads = data.get("leads")
+    if leads and not leads.get("partial"):
+        waiting = leads.get("waiting") or 0
+        out.append(f"🙋 Lidlar (\"+\" yozganlar): <b>{_n(leads['total'])}</b>"
+                   + (f" · javobsiz {_n(waiting)}" if waiting else ""))
     ctx = data["plan_context"]
     act = ctx["actuals"]
     out += ["", f"🗓 <b>{month} boshidan</b>",
             f"Qo'shildi {_n(act.get('joined'))} · chiqdi {_n(act.get('left'))} · sof {_signed(act.get('net'))}",
-            f"Postlar {_n(act.get('posts'))} · o'rtacha ko'rish {_n(act.get('avg_views'))}"]
+            f"Postlar {_n(act.get('posts'))} · o'rtacha ko'rish {_n(act.get('avg_views'))}"
+            + (f" · lidlar {_n(act['leads'])}" if act.get("leads") is not None else "")]
     lines = _plan_lines(items, ctx)
     out += ["", "🎯 <b>Plan</b>", *(lines or [f"{month} uchun plan kiritilmagan (saytda Plan bo'limi)."])]
     for warning in data.get("warnings") or []:

@@ -7,6 +7,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from . import charts, door
 from .analyzer import WEEKDAYS
 
 
@@ -133,36 +134,6 @@ def to_text(r: dict[str, Any], top_n: int = 10) -> str:
 
 # ---------------------------------------------------------------- HTML
 
-def _svg_bars(labels: list[str], values: list[float], height: int = 180, fmt=_n, weak: set[int] | None = None) -> str:
-    if not values:
-        return ""
-    n = len(values)
-    width = max(640, n * 28)
-    mx = max(values) or 1
-    bw = width / n
-    bar_w = min(bw * 0.7, 44)
-    pad_top, pad_bottom = 18, 22
-    inner = height - pad_top - pad_bottom
-    parts = [f'<svg viewBox="-16 0 {width + 32} {height}" class="chart" role="img">']
-    label_w = max(len(str(lab)) for lab in labels) * 5.8 + 8
-    step = max(1 if n <= 24 else -(-n // 10), int(-(-label_w // bw)))  # yozuvlar ustma-ust tushmasin
-    for i, (lab, v) in enumerate(zip(labels, values)):
-        h = inner * v / mx
-        x = i * bw + (bw - bar_w) / 2
-        y = pad_top + inner - h
-        parts.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{h:.1f}" rx="2"'
-            f'{" class=\"weak\"" if weak and i in weak else ""}>'
-            f"<title>{html.escape(str(lab))}: {fmt(v)}</title></rect>"
-        )
-        if i % step == 0:
-            parts.append(
-                f'<text x="{i * bw + bw / 2:.1f}" y="{height - 6}" class="lbl">{html.escape(str(lab))}</text>'
-            )
-    parts.append("</svg>")
-    return "".join(parts)
-
-
 def _svg_heatmap(grid: list[list[int]]) -> str:
     mx = max(max(row) for row in grid) or 1
     cell, left, top = 22, 84, 18
@@ -176,7 +147,7 @@ def _svg_heatmap(grid: list[list[int]]) -> str:
             op = 0.06 + 0.94 * (v / mx)
             parts.append(
                 f'<rect x="{left + hr * cell}" y="{top + d * cell}" width="{cell - 2}" height="{cell - 2}" '
-                f'rx="3" style="fill-opacity:{op:.2f}"><title>{WEEKDAYS[d]} {hr:02d}:00 — {v}</title></rect>'
+                f'rx="4" data-t="{WEEKDAYS[d]}, {hr:02d}:00|{v}|post" style="fill-opacity:{op:.2f}"/>'
             )
     parts.append("</svg>")
     return "".join(parts)
@@ -208,21 +179,26 @@ def _post_rows(posts: list[dict[str, Any]]) -> list[list[Any]]:
 
 CSS = """
 /* Layout: bir ustunli hisobot — avval KPI va tavsiyalar, keyin grafiklar, oxirida tafsilotlar. */
-:root{--bg:#f4f6f9;--card:#ffffff;--fg:#17202b;--muted:#5e6b7a;--line:#dfe5ec;--accent:#2b7bd6;--on-accent:#ffffff;--chip:#e9f1fb;--good:#1f8a5b;--bad:#c8463b;--warn:#b7791f;
+:root{--bg:#eef2f8;--card:#ffffff;--fg:#17202b;--muted:#586577;--line:#dae1ea;--accent:#2b7bd6;--on-accent:#ffffff;--chip:#e6eefa;--good:#1f8a5b;--bad:#c8463b;--warn:#96610f;
+--hot:#d9691e;--hot-ink:#a84a0d;--on-hot:#ffffff;--hot-grad:linear-gradient(180deg,#c95d17,#b34e0f);--well:#e8edf5;--pop:#ffffff;--r:16px;--glow:radial-gradient(900px 420px at 88% -120px,#ffdcc099,transparent 70%),radial-gradient(900px 480px at 0 -80px,#cfe0fb99,transparent 70%);--lift:0 10px 28px -20px #1f355a66;
 --font-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--font-num:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11161d;--card:#18202a;--fg:#e6ebf1;--muted:#93a1b1;--line:#28323e;--accent:#5ea4f0;--on-accent:#0b1420;--chip:#1d2b3b;--good:#4cc38a;--bad:#ef7a6f;--warn:#e0a84a;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#11161d;--card:#18202a;--fg:#e6ebf1;--muted:#93a1b1;--line:#28323e;--accent:#5ea4f0;--on-accent:#0b1420;--chip:#1d2b3b;--good:#4cc38a;--bad:#ef7a6f;--warn:#e0a84a;color-scheme:dark}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--font-body)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a111d;--card:#131c2b;--fg:#e8edf5;--muted:#94a3b8;--line:#243148;--accent:#5ea4f0;--on-accent:#0b1420;--chip:#1c2c46;--good:#4cc38a;--bad:#ef7a6f;--warn:#e0a84a;--hot:#f39149;--hot-ink:#ffb27a;--on-hot:#211003;--hot-grad:linear-gradient(180deg,#f7a262,#e9803a);--well:#0d1522;--pop:#1a2538;--glow:radial-gradient(900px 460px at 90% -140px,#7a3d1a55,transparent 70%),radial-gradient(1000px 520px at 0 -100px,#1d4a8a55,transparent 70%);--lift:0 18px 40px -28px #000;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0a111d;--card:#131c2b;--fg:#e8edf5;--muted:#94a3b8;--line:#243148;--accent:#5ea4f0;--on-accent:#0b1420;--chip:#1c2c46;--good:#4cc38a;--bad:#ef7a6f;--warn:#e0a84a;--hot:#f39149;--hot-ink:#ffb27a;--on-hot:#211003;--hot-grad:linear-gradient(180deg,#f7a262,#e9803a);--well:#0d1522;--pop:#1a2538;--glow:radial-gradient(900px 460px at 90% -140px,#7a3d1a55,transparent 70%),radial-gradient(1000px 520px at 0 -100px,#1d4a8a55,transparent 70%);--lift:0 18px 40px -28px #000;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--glow) no-repeat,var(--bg);color:var(--fg);font:15px/1.55 var(--font-body)}
 main{max-width:1080px;margin:0 auto;padding-block:28px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 h1{font-size:28px;line-height:1.2;margin:0 0 4px;text-wrap:balance}h2{font-size:16px;margin:0 0 12px;text-wrap:balance}
 .muted{color:var(--muted)}.desc{white-space:pre-line;max-width:65ch}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:20px 0}
-.kpi,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}.card{margin:16px 0}
-.kpi .v{font:600 22px/1.2 var(--font-num);font-variant-numeric:tabular-nums;margin-top:4px}.kpi .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.kpi,.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;min-width:0;box-shadow:var(--lift)}
+.kpi{transition:transform .18s,border-color .18s}@media (hover:hover){.kpi:hover{transform:translateY(-2px)}}
+.kpi.t-up,.kpi.t-down,.kpi.t-lead,.kpi.t-acc{background:linear-gradient(150deg,color-mix(in srgb,var(--t) 20%,var(--card)),var(--card) 78%);border-color:color-mix(in srgb,var(--t) 34%,var(--line))}
+.t-up{--t:var(--good)}.t-down{--t:var(--bad)}.t-lead{--t:var(--hot)}.t-acc{--t:var(--accent)}
+.card{margin:16px 0}
+.kpi .v{font:600 24px/1.2 var(--font-num);font-variant-numeric:tabular-nums;margin-top:4px}.kpi .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .chart{width:100%;height:auto;display:block}.chart rect{fill:var(--accent)}.chart .lbl{font-size:10px;fill:var(--muted);text-anchor:middle}
-.chart rect.weak{fill-opacity:.3}.note{font-size:13px;margin:8px 0 0}.chart .lbl.end{text-anchor:end}.heat{max-width:640px}.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+.note{font-size:13px;margin:8px 0 0}.chart .lbl.end{text-anchor:end}.heat{max-width:640px}.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
-td:nth-child(2),td:nth-child(3){white-space:nowrap}
+td:nth-child(2),td:nth-child(3){white-space:nowrap}.leads td:first-child{white-space:nowrap}
 a{color:var(--accent);text-decoration:none}a:hover,a:focus-visible{text-decoration:underline}a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .chip{display:inline-block;background:var(--chip);border-radius:999px;padding:3px 10px;margin:3px;font-size:13px}.chip b{font-family:var(--font-num);font-weight:600}
 .tips{border-color:var(--accent)}ul.tips-list{margin:0;padding-left:20px;max-width:75ch}ul.tips-list li{margin:7px 0}
@@ -236,22 +212,30 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .tb-meta{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px;color:var(--muted);margin:0}
 .tb-meta b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:6px;vertical-align:1px}
-.pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px}
-.pill{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--fg);font-weight:500;text-align:center}
-.pill:hover{border-color:var(--accent);text-decoration:none}
-.pill.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-.pill.shift{border-style:dashed;color:var(--muted);grid-column:span 2}
+.pills{display:flex;gap:4px;padding:5px;border-radius:var(--r);background:var(--well);border:1px solid var(--line);overflow-x:auto;scrollbar-width:none}.pills::-webkit-scrollbar{display:none}
+.pill{flex:1 0 auto;display:flex;align-items:center;justify-content:center;min-height:42px;padding:6px 16px;border-radius:12px;color:var(--muted);font-weight:600;white-space:nowrap;transition:background .18s,color .18s}
+.pill:hover{color:var(--fg);background:var(--card);text-decoration:none}
+.pill.on,.pill.on:hover{background:var(--hot-grad);color:var(--on-hot);box-shadow:0 6px 18px -8px var(--hot)}
+.pill.shift{flex:0 0 auto;margin-left:auto;min-height:58px;border:1px dashed var(--line);border-radius:14px;font-weight:500}.pill.shift:hover{border-color:var(--hot)}
 .pill.off{opacity:.45;pointer-events:none}
 .tb-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.tb-row select,.dp-btn{font:500 15px/1.4 var(--font-body);min-height:44px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg)}
-.tb-row select{flex:0 1 220px;min-width:0}.tb-row select:hover,.dp-btn:hover{border-color:var(--accent)}
+.dp-btn{font:500 15px/1.25 var(--font-body);min-height:58px;padding:8px 12px 8px 9px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);box-shadow:var(--lift)}
+.dp-btn:hover{border-color:var(--hot)}
+.dp-ic{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:11px;color:var(--hot-ink);background:color-mix(in srgb,var(--hot) 16%,transparent)}
+.dp-tx{flex:1;min-width:0;display:grid;gap:1px}.dp-tx small{font-size:12px;color:var(--muted)}
+.dp-c{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--well);transition:background .2s}.dp.open .dp-c{background:var(--hot)}.dp.open .dp-caret{border-color:var(--on-hot)}
+.tp{flex:0 1 250px}.tp .tp-pop{width:280px;padding:8px}
+.tp-pop a{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px;padding:6px 12px;border-radius:10px;color:var(--fg);font-weight:500}
+.tp-pop a:hover{background:var(--chip);text-decoration:none}.tp-pop a::before{content:""}.tp-pop a[aria-current]{font-weight:600}
+.tp-pop a[aria-current]::before{width:7px;height:12px;margin:-3px 0 0 4px;border:solid var(--hot);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.tp-pop a span{font:500 13px var(--font-num);color:var(--muted)}
 .dp{position:relative;flex:0 1 320px;min-width:0}
 .dp-btn{display:flex;align-items:center;gap:10px;width:100%;cursor:pointer;text-align:left;transition:border-color .15s}
-.dp-btn svg{flex:0 0 auto;color:var(--accent)}.dp-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.dp-btn.on,.dp.open .dp-btn{border-color:var(--accent)}
+.dp-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.dp-btn.on,.dp.open .dp-btn{border-color:var(--hot)}
 .dp-caret{width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .22s ease}
 .dp.open .dp-caret{transform:translateY(2px) rotate(225deg)}
-.dp-pop{position:absolute;z-index:20;top:calc(100% + 8px);left:0;width:600px;max-width:calc(100vw - 32px);padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card);
+.dp-pop{position:absolute;z-index:20;top:calc(100% + 8px);left:0;width:600px;max-width:calc(100vw - 32px);padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--pop);
 box-shadow:0 24px 60px -20px rgba(0,0,0,.45);opacity:0;visibility:hidden;transform:translateY(-8px) scale(.985);transform-origin:20% 0;transition:opacity .18s ease,transform .22s cubic-bezier(.2,.8,.2,1),visibility 0s .22s}
 .dp.open .dp-pop{opacity:1;visibility:visible;transform:none;transition-delay:0s}
 .dp-cols{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px}.dp-main{border-left:1px solid var(--line);padding-left:20px;min-width:0}
@@ -261,9 +245,9 @@ box-shadow:0 24px 60px -20px rgba(0,0,0,.45);opacity:0;visibility:hidden;transfo
 .dp-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.dp-nav b{font-size:15px}
 .dp-nav button{width:36px;height:36px;font-size:20px;line-height:1}
 @media (hover:hover){.dp-nav button:not(:disabled):hover,.dp-months button:not(:disabled):not(.on):hover{background:var(--chip)}
-.dp-days button:not(:disabled):not(.s):not(.e):hover b{box-shadow:inset 0 0 0 1px var(--accent)}}
+.dp-days button:not(:disabled):not(.s):not(.e):hover b{box-shadow:inset 0 0 0 1px var(--hot)}}
 .dp-months{display:grid;grid-template-columns:1fr 1fr;gap:4px}.dp-months button{height:38px;transition:background .15s}
-.dp-months .on,.dp-days .s b,.dp-days .e b{background:var(--accent);color:var(--on-accent)}
+.dp-pop .dp-months .on,.dp-days .s b,.dp-days .e b{background:var(--hot-grad);color:var(--on-hot)}
 .dp-week,.dp-days{display:grid;grid-template-columns:repeat(7,1fr);row-gap:2px;text-align:center}
 .dp-week{font-size:12px;color:var(--muted);margin-bottom:4px}
 .dp-days{min-height:238px;align-content:start}
@@ -276,13 +260,13 @@ box-shadow:0 24px 60px -20px rgba(0,0,0,.45);opacity:0;visibility:hidden;transfo
 @keyframes dp-l{from{opacity:0;transform:translateX(-14px)}}@keyframes dp-r{from{opacity:0;transform:translateX(14px)}}
 .dp-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .dp-sum{font-size:14px;font-variant-numeric:tabular-nums}
-.dp-pop .dp-go{flex:0 0 auto;font-weight:600;font-size:15px;min-height:42px;padding:0 22px;border-radius:10px;background:var(--accent);color:var(--on-accent)}
-.loading::before{content:"";position:fixed;z-index:30;top:env(safe-area-inset-top,0px);left:0;height:3px;width:40%;background:var(--accent);animation:ld 1.1s ease-in-out infinite}
+.dp-pop .dp-go{flex:0 0 auto;font-weight:600;font-size:15px;min-height:42px;padding:0 22px;border-radius:11px;background:var(--hot-grad);color:var(--on-hot)}
+.loading::before{content:"";position:fixed;z-index:30;top:env(safe-area-inset-top,0px);left:0;height:3px;width:40%;background:var(--hot);animation:ld 1.1s ease-in-out infinite}
 @keyframes ld{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 main>*:not(.tb){transition:opacity .2s}.loading main>*:not(.tb){opacity:.45;pointer-events:none}
-.tb select:focus-visible,.tb input:focus-visible,.tb button:focus-visible,.pill:focus-visible,.btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tb button:focus-visible,.tp-pop a:focus-visible,.pill:focus-visible,.btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tb-warn{margin:0;font-size:13px;color:var(--warn)}
-@media (max-width:760px){.pill.shift{grid-column:1/-1}.dp,.tb-row select{flex:1 1 100%}.dp-pop{width:100%;max-width:none;padding:14px}
+@media (max-width:760px){.pill{padding:6px 14px}.pill.shift{flex:1 1 100%;margin:0;min-height:46px}.dp{flex:1 1 100%}.dp-pop,.tp .tp-pop{width:100%;max-width:none}.dp-pop{padding:14px}.dp.open{z-index:21}
 .dp-cols{grid-template-columns:minmax(0,1fr);gap:10px}.dp-main{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:10px}
 .dp-months{grid-template-columns:repeat(4,1fr)}.dp-pop .dp-months button{height:36px;font-size:13.5px}.dp h3{margin-bottom:2px}.dp-nav{margin-bottom:4px}
 .dp-days{min-height:226px}.dp-pop .dp-days button,.dp-days b{height:36px}.dp-foot{margin-top:8px;padding-top:10px}}
@@ -290,20 +274,21 @@ main>*:not(.tb){transition:opacity .2s}.loading main>*:not(.tb){opacity:.45;poin
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 4px}
 .tabs [role=tab]{font:600 15px var(--font-body);padding:10px 16px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .tabs [role=tab]:hover{color:var(--fg)}
-.tabs [role=tab][aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
+.tabs [role=tab][aria-selected=true]{color:var(--fg);border-bottom-color:var(--hot)}
 .tabs [role=tab]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .badge{font:600 12px var(--font-num);background:var(--chip);color:var(--fg);border-radius:999px;padding:1px 8px}
 .kpi .d{font:500 12px var(--font-num);margin-top:4px;color:var(--muted)}.kpi .d.up{color:var(--good)}.kpi .d.down{color:var(--bad)}
 .kpi .v.up{color:var(--good)}.kpi .v.down{color:var(--bad)}
 .sec{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:22px 0 0;font-weight:600}
 .followers .grid{margin-top:10px}
-.chart.div rect.up{fill:var(--good)}.chart.div rect.down{fill:var(--bad)}
-.chart .axis{stroke:var(--line);stroke-width:1}.chart .grid{stroke:var(--line);stroke-dasharray:3 4}
-.chart.line .stroke{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
-.chart.line .area{fill:var(--accent);fill-opacity:.12}.chart.line .dot{fill:var(--accent)}
 .legend{display:flex;gap:16px;font-size:13px;color:var(--muted);margin:0 0 8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{margin-bottom:10px}
+details.card{padding:0;interpolate-size:allow-keywords}details.card>summary{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 14px 8px 18px;cursor:pointer;font-weight:600;font-size:16px;list-style:none;border-radius:var(--r)}
+details.card>summary::-webkit-details-marker{display:none}details.card>summary::after{content:"";flex:none;width:30px;height:30px;margin-left:auto;border-radius:50%;background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' fill='none' stroke='%238496ad' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13l5 5 5-5'/%3E%3C/svg%3E");transition:transform .25s}
+details.card[open]>summary::after{transform:rotate(180deg)}details.card>summary:hover::after{background-color:var(--chip)}details.card>summary:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
+details.card>:not(summary){margin-inline:18px;margin-bottom:18px}
+details.card::details-content{height:0;overflow:clip;transition:height .28s ease,content-visibility .28s allow-discrete}details.card[open]::details-content{height:auto}
+@media (prefers-reduced-motion:reduce){details.card::details-content,details.card>summary::after,.kpi{transition:none}}
 .setup{border-style:dashed}
 .churn{border-color:var(--bad)}.churn ol.tips-list{padding-left:22px}
 .churn-posts{font-size:13px;line-height:1.45;min-width:240px}
@@ -369,6 +354,10 @@ _WEEK_SHORT = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"]
 _CAL_ICON = ("<svg viewBox='0 0 20 20' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.6' "
              "stroke-linecap='round' aria-hidden='true'><rect x='3' y='4.5' width='14' height='12.5' rx='2.5'/>"
              "<path d='M3 8.5h14M7 2.8v3M13 2.8v3'/></svg>")
+_TYPE_ICON = ("<svg viewBox='0 0 20 20' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.6' "
+              "stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><rect x='3' y='3' width='6' height='6' rx='1.8'/>"
+              "<rect x='11' y='3' width='6' height='6' rx='1.8'/><rect x='3' y='11' width='6' height='6' rx='1.8'/>"
+              "<circle cx='14' cy='14' r='3'/></svg>")
 
 
 def render_toolbar(
@@ -407,32 +396,44 @@ def render_toolbar(
     ]
     if start and end:
         prev_from, prev_to = shift_month(start), shift_month(end)
-        pills.append(f"<a class='pill shift' href='{esc(href(**{'from': str(prev_from), 'to': str(prev_to)}))}'>"
+        shift = (f"<a class='pill shift' href='{esc(href(**{'from': str(prev_from), 'to': str(prev_to)}))}'>"
                      "← O'tgan oyda shu sana</a>")
     else:
-        pills.append("<span class='pill shift off'>← O'tgan oyda shu sana</span>")
+        shift = "<span class='pill shift off'>← O'tgan oyda shu sana</span>"
 
     current_month = f"{filters.month[0]}-{filters.month[1]:02d}" if filters.month else ""
     period_label = dict(months).get(current_month) or format_range(start, end, today)
     period_label = period_label[:1].upper() + period_label[1:]
     selected_type = filters.types[0] if filters.types else "all"
-    type_opts = f"<option value='all'{' selected' if selected_type == 'all' else ''}>Barcha turlar</option>" + "".join(
-        f"<option value='{esc(k)}'{' selected' if k == selected_type else ''}>{esc(label)} ({n})</option>"
-        for k, label, n in type_options
-    )
+    current = ({"preset": filters.preset} if filters.preset else {"month": current_month} if current_month
+               else {"from": str(filters.date_from or ""), "to": str(filters.date_to or "")})
+
+    def type_href(key: str) -> str:
+        q = dict(base) | {k: v for k, v in current.items() if v} | ({"type": key} if key != "all" else {})
+        return f"{action}?{urlencode(q)}"
+
+    options = [("all", "Barcha turlar", sum(n for _, _, n in type_options))] + list(type_options)
+    type_label = next((label for k, label, _ in options if k == selected_type), options[0][1])
+    type_links = "".join(
+        f"<a href='{esc(type_href(k))}'{' aria-current=\'true\'' if k == selected_type else ''}>{esc(label)}<span>{n}</span></a>"
+        for k, label, n in options)
     hidden = "".join(f"<input type='hidden' name='{esc(k)}' value='{esc(v)}'>" for k, v in base.items())
     # Davr bitta joyda tanlanadi: preset, oy yoki sana oralig'i — faqat faol bittasi yuboriladi.
     period = {"preset": filters.preset or "", "month": current_month,
               "from": filters.date_from or "", "to": filters.date_to or ""}
     hidden += "".join(f"<input type='hidden' id='t-{k}' name='{k}' value='{esc(str(v))}'{'' if v else ' disabled'}>"
                       for k, v in period.items())
+    if filters.types:
+        hidden += f"<input type='hidden' name='type' value='{esc(filters.types[0])}'>"
+    caret = "<span class='dp-c'><i class='dp-caret' aria-hidden='true'></i></span></button>"
     picked = " on" if not filters.preset and filters.active and (start or end) else ""
     form = (
         f"<form id='tb-form' class='tb-row' method='get' action='{esc(action)}'>{hidden}"
         f"<div class='dp' data-today='{today}' data-min='{months[-1][0] if months else ''}' "
         f"data-start='{start or ''}' data-end='{end or ''}' data-month='{current_month}'>"
         f"<button type='button' id='dp-btn' class='dp-btn{picked}' aria-expanded='false' aria-controls='dp-pop'>"
-        f"{_CAL_ICON}<span class='dp-label'>{esc(period_label)}</span><i class='dp-caret' aria-hidden='true'></i></button>"
+        f"<span class='dp-ic'>{_CAL_ICON}</span><span class='dp-tx'><small>Davr</small>"
+        f"<span class='dp-label'>{esc(period_label)}</span></span>{caret}"
         "<div id='dp-pop' class='dp-pop' role='dialog' aria-label='Davrni tanlash' inert>"
         "<div class='dp-cols'><section class='dp-side'><h3>Oyni tanlang</h3>"
         "<div class='dp-nav'><button type='button' data-y='-1' aria-label='Oldingi yil'>‹</button><b class='dp-year'></b>"
@@ -445,7 +446,11 @@ def render_toolbar(
         "<div class='dp-days'></div></section></div>"
         "<div class='dp-foot'><span class='dp-sum' aria-live='polite'></span>"
         "<button type='submit' class='dp-go'>Ko'rsatish</button></div></div></div>"
-        f"<select id='t-type' name='type' aria-label='Post turi'>{type_opts}</select></form>"
+        f"<div class='dp tp'><button type='button' id='tp-btn' class='dp-btn{' on' if filters.types else ''}' "
+        "aria-expanded='false' aria-controls='tp-pop'>"
+        f"<span class='dp-ic'>{_TYPE_ICON}</span><span class='dp-tx'><small>Post turi</small>"
+        f"<span class='dp-label'>{esc(type_label)}</span></span>{caret}"
+        f"<div id='tp-pop' class='dp-pop tp-pop' inert>{type_links}</div></div>{shift}</form>"
     )
     warn = "".join(f"<p class='tb-warn'>{esc(w)}</p>" for w in warnings or [])
     script = """<script>(function(){
@@ -513,10 +518,16 @@ days.addEventListener('keydown',function(e){var n={ArrowLeft:-1,ArrowRight:1,Arr
   if(!n||!x)return;e.preventDefault();var p=x.dataset.d.split('-'),d=new Date(+p[0],p[1]-1,+p[2]+n),k=iso(d.getFullYear(),d.getMonth(),d.getDate());
   if(k>today||k<minD)return;if(d.getMonth()!==vm)step(n);var t=days.querySelector('[data-d="'+k+'"]');if(t)t.focus();});
 go.addEventListener('click',function(){var r=span();use({from:r[0],to:r[1]});$('.dp-label').textContent=r[0]===r[1]?nice(r[0]):nice(r[0])+' – '+nice(r[1]);});
-$('#t-type').addEventListener('change',function(){f.requestSubmit();});
+// "Post turi" ro'yxati.
+var tp=$('.tp'),tb1=$('#tp-btn'),tpop=$('#tp-pop');
+function tshow(v,back){tp.classList.toggle('open',v);tb1.setAttribute('aria-expanded',v);tpop.inert=!v;if(!v&&back)tb1.focus();}
+tb1.addEventListener('click',function(){tshow(!tp.classList.contains('open'));});
+document.addEventListener('pointerdown',function(e){if(!tp.contains(e.target))tshow(false);});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&tp.classList.contains('open'))tshow(false,true);});
+var pon=document.querySelector('.pills .on');if(pon)pon.parentNode.scrollLeft=pon.offsetLeft-(pon.parentNode.clientWidth-pon.offsetWidth)/2;
 function load(v){busy=v;document.documentElement.classList.toggle('loading',v);}
 f.addEventListener('submit',function(){load(true);show(false);});
-document.querySelectorAll('.pills a,#tb-refresh').forEach(function(x){x.addEventListener('click',function(e){
+document.querySelectorAll('.pill,.tp-pop a,#tb-refresh').forEach(function(x){x.addEventListener('click',function(e){
   if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&e.button===0)load(true);});});
 window.addEventListener('pageshow',function(e){load(false);if(e.persisted)location.reload();});
 function ago(){document.querySelectorAll('[data-ago]').forEach(function(el){
@@ -564,7 +575,7 @@ def render_followers_block(
     source_days: dict[str, dict[str, float]] | None = None,
 ) -> str:
     """Saytdagi "Obunachilar" bo'limi (Telegram admin statistikasi)."""
-    from .admin_stats import _signed, _svg_diverging, _svg_line
+    from .admin_stats import _signed, follower_charts
     from .filters import format_range
 
     esc = html.escape
@@ -633,25 +644,17 @@ def render_followers_block(
     def tile_html(k, v, c, d):
         inner = f"<div class='k'>{esc(k)}</div><div class='v {c}'>{esc(v)}</div>{d}"
         if k in toggles:
-            return (f"<button type='button' class='kpi kpi-btn' aria-haspopup='dialog' aria-controls='{toggles[k]}'>"
+            return (f"<button type='button' class='kpi kpi-btn t-{c}' aria-haspopup='dialog' aria-controls='{toggles[k]}'>"
                     f"{inner}<div class='kpi-more'>Tafsilot →</div></button>")
-        return f"<div class='kpi'>{inner}</div>"
+        return f"<div class='kpi{' t-acc' if k == 'Obunachilar' else f' t-{c}' if c else ''}'>{inner}</div>"
 
     parts = [head, "<div class='grid'>" + "".join(tile_html(*t) for t in tiles) + "</div>"]
     if aud:
         parts.append(_audience_panels(aud, summary, sources or [], source_days or {}))
 
     days = summary["days"]
-    labels = [d["date"][8:10] + "." + d["date"][5:7] for d in days]
-    line = _svg_line(labels, [d["total"] for d in days])
-    div = _svg_diverging(labels, [d["joined"] or 0 for d in days], [d["left"] or 0 for d in days])
-    parts.append("<div class='two'>")
-    if line:
-        parts.append(f"<div class='card'><h2>Jami obunachilar</h2>{line}</div>")
-    parts.append("<div class='card'><h2>Har kuni qo'shilgan va chiqib ketgan</h2>"
-                 "<div class='legend'><span><i style='background:var(--good)'></i>Qo'shildi</span>"
-                 f"<span><i style='background:var(--bad)'></i>Chiqib ketdi</span></div>{div}</div>")
-    parts.append("</div>")
+    parts.append(door.render())
+    parts.append("<div class='two'>" + "".join(follower_charts(days)) + "</div>")
     rows = [[d["date"], num(d["total"]), "+" + num(d["joined"]) if d["joined"] is not None else "—",
              "−" + num(d["left"]) if d["left"] is not None else "—", _signed(d["net"])] for d in reversed(days)]
     parts.append("<details class='card'><summary>Kunlar bo'yicha jadval</summary>" +
@@ -674,8 +677,55 @@ def render_followers_block(
     if fetched_label:
         notes.append(f"Telegram admin statistikasi · {fetched_label}")
     parts.append("".join(f"<p class='muted note'>{esc(n)}</p>" for n in notes))
-    parts.append("</section><h2 class='sec'>Postlar</h2>")
+    parts.append("</section>")
     return "".join(parts)
+
+
+def render_leads_block(cur: dict[str, Any] | None, prev: dict[str, Any] | None, start: Any, end: Any,
+                       days_elapsed: int) -> str:
+    """"Lidlar" bo'limi: post ostida "+" yozganlar soni, kunlar va postlar bo'yicha. Ismlar ko'rsatilmaydi."""
+    esc = html.escape
+    head = "<section class='leads'><h2 class='sec'>Lidlar</h2>"
+    if cur is None:
+        return head + "<div class='card warn-card' role='alert'>Post izohlarini o'qib bo'lmadi, lidlar soni noma'lum.</div></section>"
+    more = "+" if cur["at_least"] or cur["partial"] else ""
+    total = cur["total"]
+    avg = total / days_elapsed if days_elapsed else 0
+    tiles = [
+        ("t-lead", "Lidlar", f"{_n(total)}{more}", _delta(total, prev["total"]) if prev else ""),
+        ("", "Kuniga o'rtacha", _n(round(avg, 1)), f"<div class='d'>{_n(days_elapsed)} kunda</div>"),
+        ("t-down" if cur["waiting"] else "", "Javobsiz qolgan", _n(cur["waiting"]),
+         "<div class='d'>izohiga javob yozilmagan</div>" if cur["waiting"] else "<div class='d'>hammasiga javob berilgan</div>"),
+    ]
+    if cur["posts"]:
+        best = cur["posts"][0]
+        when = f"{date_of(best['date'][:10]).day}-{_MONTHS_SHORT[date_of(best['date'][:10]).month]} posti" if best["date"] else ""
+        tiles.append(("", "Eng ko'p lid bergan post", _n(best["leads"]), f"<div class='d'>{esc(when)}</div>"))
+    parts = [head, "<div class='grid'>" + "".join(
+        f"<div class='kpi {c}'><div class='k'>{esc(k)}</div><div class='v'>{esc(str(v))}</div>{d}</div>" for c, k, v, d in tiles) + "</div>"]
+    if total and start and end and (end - start).days <= 92:
+        from .leads import day_range
+        days = day_range(start, end)
+        parts.append(charts.chart_card(
+            "leads", "Kuniga nechta lid keldi", [charts.day_label(d) for d in days],
+            [charts.series("lid", [cur["by_day"].get(d.isoformat(), 0) for d in days], "lead")],
+            titles=[charts.day_title(d) for d in days]))
+    if cur["posts"]:
+        rows = []
+        for p in cur["posts"][:12]:
+            text = esc(p["text"] or "Matnsiz post")
+            cell = f"<a href='{esc(p['link'])}' target='_blank' rel='noopener'>{text}</a>" if p["link"] else p["text"] or "Matnsiz post"
+            d = date_of(p["date"][:10]) if p["date"] else None
+            rows.append([f"{d.day}-{_MONTHS_SHORT[d.month]}" if d else "—", p["leads"], p["waiting"], p["views"] if p["views"] is not None else "—",
+                         p["per_100_views"] if p["per_100_views"] is not None else "—", cell])
+        parts.append("<div class='card'><h2>Qaysi post ko'p lid berdi</h2>" + _table(
+            ["Post sanasi", "Lid", "Javobsiz", "Ko'rish", "100 ko'rishga", "Post"], rows) + "</div>")
+    note = ("Lid — post ostida \"+\" yozgan odam. Bir odam davrda bir marta sanaladi. Qo'ng'iroqdan keyingi sifatli lidlar "
+            "bu yerda ko'rinmaydi, ular CRM'da.")
+    if cur["unnamed"]:
+        note += (f" Telegram {cur['unnamed']} ta izoh muallifini hozircha bermadi: ular qayta yozgan bo'lsa, ikki marta "
+                 "sanalgan bo'lishi mumkin. Keyingi yangilanishda aniqlashadi.")
+    return "".join(parts) + f"<p class='muted note'>{esc(note)}</p></section>"
 
 
 def _sources_section(sources: list[tuple[str, float]], source_days: dict[str, dict[str, float]],
@@ -922,21 +972,25 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
             from datetime import date as _date, timedelta as _td
             first = _date.fromisoformat(t["first_message"][:10])
             days = [first + _td(days=i) for i in range(t["span_days"])]
-            vals = [ch["views_by_day"].get(d.isoformat(), 0) for d in days]
-            body.append("<div class='card'><h2>Kunlar bo'yicha ko'rishlar</h2>" +
-                        _svg_bars([d.strftime("%d.%m") for d in days], vals) +
-                        "<p class='muted note'>Shu kuni chiqqan postlarning jami ko'rishlari.</p></div>")
+            counts = r["activity"]["by_day"]
+            body.append(charts.chart_card(
+                "views", "Kunlar bo'yicha ko'rishlar", [charts.day_label(d) for d in days],
+                [charts.series("ko'rish", [ch["views_by_day"].get(d.isoformat(), 0) for d in days])],
+                titles=[charts.day_title(d) for d in days],
+                extra=[{"n": "post", "v": [_n(counts.get(d.isoformat(), 0)) for d in days]}],
+                note="Shu kuni chiqqan postlarning jami ko'rishlari."))
         elif ch["views_by_month"]:
-            body.append("<div class='card'><h2>Oylar bo'yicha o'rtacha ko'rish</h2>" +
-                        _svg_bars(list(ch["views_by_month"]), list(ch["views_by_month"].values())) + "</div>")
+            body.append(charts.chart_card("views-m", "Oylar bo'yicha o'rtacha ko'rish", list(ch["views_by_month"]),
+                                          [charts.series("o'rtacha ko'rish", list(ch["views_by_month"].values()))]))
         hv = {row["key"]: row for row in ch["views_by_hour"]}
         min_posts = max(3, round(ch["posts_with_views"] * 0.02))
         weak = {h for h in range(24) if hv.get(h, {}).get("posts", 0) < min_posts}
-        body.append("<div class='card'><h2>Chiqarilgan soat bo'yicha o'rtacha ko'rish</h2>" +
-                    _svg_bars([f"{h:02d}" for h in range(24)], [hv.get(h, {}).get("avg_views", 0) for h in range(24)],
-                              weak=weak) +
-                    f"<p class='muted note'>Och rangli ustunlar: {min_posts} tadan kam post chiqqan soatlar, "
-                    "ularga ishonib bo'lmaydi.</p></div>")
+        body.append(charts.chart_card(
+            "hours", "Chiqarilgan soat bo'yicha o'rtacha ko'rish", [f"{h:02d}" for h in range(24)],
+            [charts.series("o'rtacha ko'rish", [hv.get(h, {}).get("avg_views", 0) for h in range(24)])],
+            titles=[f"{h:02d}:00 – {h:02d}:59" for h in range(24)], weak=weak,
+            extra=[{"n": "post", "v": [_n(hv.get(h, {}).get("posts", 0)) for h in range(24)]}],
+            note=f"Och rangli ustunlar: {min_posts} tadan kam post chiqqan soatlar, ularga ishonib bo'lmaydi."))
         body.append("<div class='two'>")
         body.append("<div class='card'><h2>Post turi bo'yicha</h2>" + _table(
             ["Tur", "Postlar", "O'rt. ko'rish", "Mediana"],
@@ -956,10 +1010,11 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
     a = r["activity"]
     body.append("<div class='card'><h2>Faollik: hafta kuni × soat</h2>" + _svg_heatmap(a["heatmap"]) + "</div>")
     body.append("<div class='two'>")
-    body.append("<div class='card'><h2>Soatlar bo'yicha</h2>" +
-                _svg_bars([f"{h:02d}" for h in range(24)], a["by_hour"]) + "</div>")
-    body.append("<div class='card'><h2>Oylar bo'yicha</h2>" +
-                _svg_bars(list(a["by_month"]), list(a["by_month"].values())) + "</div>")
+    body.append(charts.chart_card("act-h", "Soatlar bo'yicha", [f"{h:02d}" for h in range(24)],
+                                  [charts.series("post" if ch else "xabar", a["by_hour"])],
+                                  titles=[f"{h:02d}:00 – {h:02d}:59" for h in range(24)]))
+    body.append(charts.chart_card("act-m", "Oylar bo'yicha", list(a["by_month"]),
+                                  [charts.series("post" if ch else "xabar", list(a["by_month"].values()))]))
     body.append("</div>")
 
     senders = r.get("senders", [])
@@ -1226,7 +1281,7 @@ function show(name,save){
   var hash=hashes[name];
   if(save)history.replaceState(null,'',location.pathname+location.search+hash);
   // Filtr, oy, "Yangilash" va plan oyi havolalari tanlangan bo'limni saqlab qoladi.
-  document.querySelectorAll('.pills a.pill,#tb-refresh,.plan-nav a').forEach(function(a){a.href=withHash(a.href,hash);});
+  document.querySelectorAll('a.pill,.tp-pop a,#tb-refresh,.plan-nav a').forEach(function(a){a.href=withHash(a.href,hash);});
   var f=document.getElementById('tb-form');if(f)f.action=withHash(f.getAttribute('action').split('#')[0],hash);
 }
 keys.forEach(function(k){tabs[k].addEventListener('click',function(){show(k,true);});});
@@ -1247,8 +1302,8 @@ def _page(title: str, body: list[str]) -> str:
         f"<title>{html.escape(title)} tahlili</title>"
         "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600"
         "&family=IBM+Plex+Sans:wght@400;600&display=swap'>"
-        f"<style>{CSS}</style></head>"
-        f"<body><main>{''.join(body)}</main></body></html>"
+        f"<style>{CSS}{charts.CSS}{door.CSS}</style></head>"
+        f"<body><main>{''.join(body)}</main>{charts.SCRIPT}</body></html>"
     )
 
 

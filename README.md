@@ -156,6 +156,17 @@ Sozlash: Vercel'da `CRON_SECRET` va `LOGIN_KEY` bo'lsin, keyin `/api/report?key=
 @BotFather'dan olingan bot tokenini kiriting va "Botni ochish" → **Start** ni bosing. Token va qabul qiluvchilar
 Upstash'da (`tg:report_bot`) saqlanadi; hisobotni faqat shu maxfiy havola orqali Start bosganlar oladi.
 
+### Lidlar, eshik sahnasi va grafiklar
+
+* **Lidlar** (`telegram_analiz/leads.py`): post ostida "+" yoki "➕" yozgan odamlar Telegram'ning ochiq izohlar sahifasidan
+  sanaladi (akkaunt sessiyasi ishlatilmaydi). Bir odam davrda bir marta, birinchi "+" kuni bo'yicha. Bazaga
+  (`tg:<kanal>:leads`) faqat xesh, vaqt, izoh raqami va javob bor-yo'qligi yoziladi. Telegram ism bermagan yoki sahifa
+  ochilmagan holatlar saytda aytiladi, 0 deb ko'rsatilmaydi.
+* **Kim kirdi, kim chiqdi** (`telegram_analiz/door.py`, `api/door.py`): jurnaldagi yangi harakatlar animatsiya bo'lib
+  ko'rinadi. Sayt ochiq bo'lgani uchun ismlar faqat egasining brauzerida chiqadi: `/api/door?open=<door.names_token(LOGIN_KEY)>`
+  bir marta ochiladi (`/api/door?close=1` yashiradi). Ismlar alohida kalitda 48 soat saqlanadi.
+* **Grafiklar** (`telegram_analiz/charts.py`): har birida "Chiziqli / Ustunli" tanlovi, kursor ostida qiymatlar.
+
 ## Plan bo'limi (sayt)
 
 "Asosiy" va "Tavsiyalar" orasidagi **Plan** bo'limida har oy uchun maqsadlar kiritiladi va fakt bilan

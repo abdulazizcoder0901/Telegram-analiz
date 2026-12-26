@@ -7,12 +7,16 @@ import unittest
 from pathlib import Path
 
 from telegram_analiz import analyze, load_chats, select_chat
+from telegram_analiz import leads as leads_mod
 from telegram_analiz.cli import main
 from telegram_analiz.loader import ExportError, flatten_text
 from telegram_analiz.report import to_html, to_text
 from telegram_analiz.scraper import normalize_channel, parse_count, parse_page, parse_tz, scrape_channel
 
 FIX = Path(__file__).parent / "fixtures"
+
+
+leads_mod.fetch_comments = lambda channel, post_id: ""  # testlarda tarmoqqa chiqilmaydi: izoh yo'q
 
 
 class ScraperTests(unittest.TestCase):
@@ -161,6 +165,153 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(main([str(Path(d) / "missing.json")]), 1)
 
 
+def comment(cid, name, text, at="2026-12-22T10:00:00+00:00", reply=None, user=None):
+    author = (f'<a class="tgme_widget_message_author_name" href="https://t.me/{user}"><span dir="auto" class="name color2">{name}</span></a>'
+              if user else f'<span class="tgme_widget_message_author_name"><span dir="auto" class="name color1">{name}</span></span>')
+    quoted = f'<div class="tgme_widget_message_reply" data-reply-to="{reply}"></div>' if reply else ""
+    return (f'<div class="tgme_widget_message_wrap"><div data-post-id="{cid}">{author}{quoted}'
+            f'<div class="tgme_widget_message_text js-message_text" dir="auto">{text}</div>'
+            f'<a><time datetime="{at}">x</time></a></div></div>')
+
+
+class LeadsTests(unittest.TestCase):
+    from datetime import timedelta as _td, timezone as _tz
+    TZ = _tz(_td(hours=5))
+
+    def setUp(self):
+        from telegram_analiz.history import HistoryStore, JSONStore
+        leads_mod._MEMORY.clear()
+        self.redis = FakeRedis()
+        self.store = JSONStore(HistoryStore("https://x", "t", opener=self.redis))
+
+    def posts(self, *ids, day="2026-12-22"):
+        from datetime import datetime
+        from telegram_analiz.loader import Message
+        return {i: Message(id=i, date=datetime.fromisoformat(day + "T12:00:00"), sender="K", sender_id="k", text=f"post {i}",
+                           kind="message", views=1000, link=f"https://t.me/k/{i}") for i in ids}
+
+    def load(self, pages, posts, min_fetched=0.0, today="2026-12-24"):
+        from datetime import date
+        self.asked = []
+
+        def fetch(channel, pid):
+            self.asked.append(pid)
+            if pages[pid] is None:
+                raise OSError("yo'q")
+            return pages[pid]
+        return leads_mod.refresh(self.store, "junior_ITacademy", posts.values(), date.fromisoformat(today), min_fetched,
+                                 key="k", fetch=fetch)
+
+    def summary(self, data, posts, start="2026-12-21", end="2026-12-24"):
+        from datetime import date
+        return leads_mod.summarize(data, date.fromisoformat(start), date.fromisoformat(end), self.TZ, posts)
+
+    def test_what_counts_as_a_lead(self):
+        posts = self.posts(1, 2)
+        page = "3 comments".join(["<b>", "</b>"]) + comment(10, "Ali", "+") + comment(11, "Junior", "Javob berdik", reply=10) \
+            + comment(12, "Vali", " ➕ yozing", user="vali") + comment(13, "Soli", "Narxi qancha? +") + comment(14, "Guli", "+", reply=12)
+        data = self.load({1: page, 2: comment(20, "Vali", "+", at="2026-12-23T10:00:00+00:00", user="VALI")}, posts)
+        s = self.summary(data, posts)
+        self.assertEqual((s["total"], s["waiting"]), (2, 0))  # Vali ikki postda yozgan, bir marta sanaladi
+        self.assertEqual(s["by_day"], {"2026-12-22": 2})
+        self.assertEqual([(p["id"], p["leads"], p["per_100_views"]) for p in s["posts"]], [(1, 2, 0.2)])
+
+    def test_unanswered_and_own_reply(self):
+        posts = self.posts(1)
+        s = self.summary(self.load({1: comment(10, "Ali", "+") + comment(11, "Ali", "javob yo'qmi", reply=10)}, posts), posts)
+        self.assertEqual((s["total"], s["waiting"]), (1, 1))
+
+    def test_period_uses_local_day(self):
+        posts = self.posts(1)
+        data = self.load({1: comment(10, "Ali", "+", at="2026-12-22T20:30:00+00:00")}, posts)  # Toshkentda 23-dekabr
+        self.assertEqual(self.summary(data, posts, end="2026-12-22")["total"], 0)
+        self.assertEqual(self.summary(data, posts)["by_day"], {"2026-12-23": 1})
+
+    def test_no_names_in_store(self):
+        posts = self.posts(1)
+        self.load({1: comment(10, "Alijon Valiyev", "+ telefonim 901234567", user="alijon_v")}, posts)
+        saved = json.dumps(self.redis.data, ensure_ascii=False, default=str)
+        self.assertIn("leads", saved)
+        for secret in ("Alijon", "alijon_v", "901234567"):
+            self.assertNotIn(secret, saved)
+
+    def test_page_without_authors_keeps_known_people(self):
+        posts = self.posts(1)
+        named = comment(10, "Ali", "+") + comment(11, "Ali", "+") + comment(12, "Vali", "+")
+        self.load({1: named}, posts)
+        blank = comment(10, "", "+") + comment(11, "", "+") + comment(12, "", "+") + comment(13, "", "+")
+        data = self.load({1: blank}, posts, min_fetched=9e9)
+        s = self.summary(data, posts)
+        self.assertEqual((s["total"], s["unnamed"]), (3, 1))
+        data = self.load({1: named + comment(13, "Vali", "+")}, posts, min_fetched=9e9)
+        self.assertEqual(self.summary(data, posts)["total"], 2)
+
+    def test_failed_posts_and_refresh_rules(self):
+        posts = self.posts(1, 2) | self.posts(3, day="2026-12-01")
+        data = self.load({1: comment(10, "Ali", "+"), 2: None, 3: ""}, posts)
+        self.assertEqual(data["missing"], {2})
+        data = self.load({1: None, 2: "", 3: ""}, posts, min_fetched=9e9)
+        self.assertEqual(sorted(self.asked), [1, 2])  # eski post kuniga bir marta
+        self.assertEqual((data["missing"], data["stale"]), (set(), {1}))
+        self.assertEqual(self.summary(data, posts)["total"], 1)
+
+    def test_block_never_shows_zero_when_unknown(self):
+        from telegram_analiz.report import render_leads_block
+        self.assertIn("lidlar soni noma'lum", render_leads_block(None, None, None, None, 0))
+
+    def test_daily_report_line(self):
+        from telegram_analiz.daily import build_text
+        data = DailyReportTests.DATA | {"leads": {"total": 7, "waiting": 2, "partial": False}}
+        self.assertIn('Lidlar ("+" yozganlar): <b>7</b> · javobsiz 2', build_text(data, []))
+        self.assertNotIn("Lidlar", build_text(data | {"leads": {"total": 0, "waiting": 0, "partial": True}}, []))
+
+
+class DoorTests(unittest.TestCase):
+    RAW = {"member_events": [{"u": "h1", "t": "join", "at": "2026-12-26T08:00:00+00:00", "n": "@ali"},
+                             {"u": "h2", "t": "leave", "at": "2026-12-26T09:00:00+00:00"}]}
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("door_api", Path(__file__).parent.parent / "api" / "door.py")
+        self.api = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.api)
+        self.env = dict(os.environ)
+        os.environ["LOGIN_KEY"] = "maxfiy"
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def test_names_leave_shared_data(self):
+        from telegram_analiz import door
+        raw = json.loads(json.dumps(self.RAW))
+        data = door.pop_names(raw)
+        self.assertNotIn("@ali", json.dumps(raw))
+        self.assertEqual((data["joined"], data["left"], data["events"][0]["t"]), (1, 1, "leave"))
+        self.assertNotIn("@ali", json.dumps(door.public_view(data, False)))
+        self.assertIn("@ali", json.dumps(door.public_view(data, True)))
+
+    def test_only_owner_link_unlocks_names(self):
+        from telegram_analiz import door
+        token = door.names_token("maxfiy")
+        self.assertNotIn("maxfiy", token)
+        self.assertEqual(self.api.handle({"open": ["x"]}, "")[0], 403)
+        status, _, headers = self.api.handle({"open": [token]}, "")
+        self.assertEqual((status, headers["Location"]), (302, "/"))
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        self.assertFalse(self.api.handle({}, "jr_names=x")[1]["names"])
+        self.assertTrue(self.api.handle({}, f"a=b; jr_names={token}")[1]["names"])
+        os.environ.pop("LOGIN_KEY")
+        self.assertFalse(self.api.handle({}, "jr_names=")[1]["names"])
+
+    def test_display_name(self):
+        from types import SimpleNamespace as N
+        from telegram_analiz.admin_stats import display_name
+        self.assertEqual(display_name(N(username="ali", first_name="A")), "@ali")
+        self.assertEqual(display_name(N(username=None, first_name="Ali", last_name="Valiyev")), "Ali Valiyev")
+        self.assertIsNone(display_name(N(deleted=True, username=None)))
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -225,12 +376,26 @@ class VercelFunctionTests(unittest.TestCase):
                          {"from": "2026-10-01", "to": "2026-10-03"})
         self.assertEqual(sent({"preset": ["7"]})[0], {"preset": "7"})
 
-    def test_bar_labels_do_not_overlap(self):
-        from telegram_analiz.report import _svg_bars
-        for n in (7, 16, 24, 31, 60):
-            svg = _svg_bars([f"{i % 28 + 1:02d}.12" for i in range(n)], [1.0] * n)
-            xs = [float(x) for x in re.findall(r'<text x="([\d.]+)"', svg)]
-            self.assertGreaterEqual(min(b - a for a, b in zip(xs, xs[1:])), 34, n)
+    def test_type_menu_keeps_the_period(self):
+        import html as _h
+        body = self.mod.run({"from": ["2026-10-01"], "to": ["2026-10-03"], "type": ["photo"]})[2]
+        menu = _h.unescape(body.split("id='tp-pop'")[1].split("</div>")[0])
+        links = re.findall(r"<a href='([^']+)'( aria-current='true')?>", menu)
+        queries = [parse_qs(urlparse(u).query) for u, _ in links]
+        self.assertTrue(all(q["from"] == ["2026-10-01"] and q["to"] == ["2026-10-03"] for q in queries))
+        self.assertNotIn("type", queries[0])  # "Barcha turlar"
+        self.assertEqual([q["type"] for q, (_, cur) in zip(queries, links) if cur], [["photo"]])
+        self.assertIn("<input type='hidden' name='type' value='photo'>", body)  # davr almashsa ham tur qoladi
+
+    def test_charts_have_both_views_and_safe_data(self):
+        from telegram_analiz import charts
+        card = charts.chart_card("k", "Sarlavha", ["01.12", "02.12"], [charts.series("</script><b>", [1, None])])
+        self.assertIn("Chiziqli", card)
+        self.assertIn("Ustunli", card)
+        self.assertEqual(card.count("</script>"), 1)
+        spec = json.loads(re.search(r"<script type='application/json'>(.*?)</script>", card)[1])
+        self.assertEqual(spec["s"][0]["v"], [1, None])
+        self.assertEqual(charts.chart_card("k", "Bo'sh", ["1"], [charts.series("x", [None])]), "")
 
     def test_json_and_cache(self):
         status, _, body, _ = self.mod.run({"from": ["2026-10-01"], "to": ["2026-10-03"], "format": ["json"]})
@@ -548,7 +713,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.month_progress(2026, 12, today)["days_elapsed"], 0)
         a = plan.actuals_for_month({"totals": {"messages": 5, "reactions": 9}, "channel": {"total_views": 700, "avg_views": 140}},
                                    {"joined": 300, "left": 50, "total_change": 250, "net": 250, "end_total": 6200})
-        self.assertEqual(a, {"posts": 5, "views": 700, "avg_views": 140, "reactions": 9,
+        self.assertEqual(a, {"leads": None, "posts": 5, "views": 700, "avg_views": 140, "reactions": 9,
                              "joined": 300, "left": 50, "net": 250, "end_total": 6200})
         self.assertIsNone(plan.actuals_for_month(None, None)["joined"])
 
