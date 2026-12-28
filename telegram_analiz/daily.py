@@ -169,6 +169,8 @@ def refresh_hook(store: Any, api_factory: Callable = bot.make_api) -> dict[str, 
     member = api_call("getChatMember", {"chat_id": "@" + CHANNEL, "user_id": int(token.split(":")[0])})
     return {"bot": res.get("bot"), "ok": bool(res["setWebhook"].get("ok")),
             "updates": (res.get("webhook") or {}).get("allowed_updates"),
+            "url": (res.get("webhook") or {}).get("url"), "pending": (res.get("webhook") or {}).get("pending_update_count"),
+            "last_error": (res.get("webhook") or {}).get("last_error_message"),
             "admin": (member.get("result") or {}).get("status") == "administrator"}
 
 
