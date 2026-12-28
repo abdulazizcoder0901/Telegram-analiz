@@ -581,9 +581,15 @@ class FilterTests(unittest.TestCase):
         today = date(2026, 11, 3)
         f = parse_filters("this_month")
         self.assertEqual(f.bounds(today), (date(2026, 11, 1), today))
-        self.assertEqual(f.comparison(today), (date(2026, 10, 1), date(2026, 10, 31)))
+        self.assertEqual(f.comparison(today), (date(2026, 10, 1), date(2026, 10, 3)))
         self.assertEqual(format_range(*f.bounds(today), today), "1–3-noy")
-        self.assertEqual(format_range(*f.comparison(today), today), "1–31-okt")
+        self.assertEqual(format_range(*f.comparison(today), today), "1–3-okt")
+        for day, expected in ((date(2027, 1, 1), (date(2026, 12, 1), date(2026, 12, 1))),      # yil almashdi
+                              (date(2027, 3, 30), (date(2027, 2, 1), date(2027, 2, 28))),      # qisqa fevral
+                              (date(2026, 12, 31), (date(2026, 11, 1), date(2026, 11, 30))),
+                              (date(2026, 11, 30), (date(2026, 10, 1), date(2026, 10, 31)))):  # oy tugadi: butun oy
+            self.assertEqual(f.comparison(day), expected)
+            self.assertEqual(parse_filters(None, month=f"{day:%Y-%m}").comparison(day), expected)  # ro'yxatdan tanlansa ham
         f = parse_filters("7")
         self.assertEqual(f.comparison(today), (date(2026, 10, 21), date(2026, 10, 27)))
         f = parse_filters("yesterday")

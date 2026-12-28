@@ -121,14 +121,15 @@ class Filters:
         return self.date_from, self.date_to
 
     def comparison(self, today: date) -> tuple[date, date] | None:
-        """Solishtiriladigan davr: shu oy → o'tgan oy, oy → oldingi oy, N kun → oldingi N kun."""
+        """Solishtiriladigan davr: tugagan oy → butun oldingi oy, tugamagan oy → oldingi oyning shu sanasigacha,
+        N kun → oldingi N kun."""
         start, end = self.bounds(today)
         if not start or not end:
             return None
-        if self.preset == "this_month":
-            return month_bounds(*prev_month(today))
-        if self.preset == "last_month" or self.month:
-            return month_bounds(*prev_month(start))
+        if self.preset in ("this_month", "last_month") or self.month:
+            first, last = month_bounds(*prev_month(start))
+            # Tugamagan oy teng kunlar bilan solishtiriladi: 1–28-dekabr ↔ 1–28-noyabr.
+            return first, last if end == month_bounds(end.year, end.month)[1] else shift_month(end)
         length = (end - start).days + 1
         return start - timedelta(days=length), start - timedelta(days=1)
 

@@ -61,7 +61,7 @@ Sayt ochilganda (`/`) to'g'ridan-to'g'ri **@junior_ITacademy** dashboardi chiqad
 JSON uchun `&format=json`.
 Tepada panel: Bugun / Kecha / 7 / 14 / 30 kun / Shu oy / O'tgan oy / "O'tgan oyda shu sana" tugmalari,
 oy va sanalar oralig'i bitta davr tugmasida (oylar + kalendar), post turi va **↻ Yangilash**. Ko'rsatkichlar solishtirish davriga nisbatan
-↑/↓ bilan chiqadi (shu oy → o'tgan oy, oy → oldingi oy, N kun → oldingi N kun).
+↑/↓ bilan chiqadi (shu oy → o'tgan oyning shu sanasigacha, tugagan oy → oldingi oy, N kun → oldingi N kun).
 URL parametrlari: `preset=7|14|30|today|yesterday|this_month|last_month|all`, `month=2026-10`,
 `from=2026-10-01&to=2026-10-15`, `type=photo`, `refresh=1`.
 
