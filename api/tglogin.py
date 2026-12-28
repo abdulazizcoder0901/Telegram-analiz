@@ -153,6 +153,10 @@ def _error_html(msg: str) -> str:
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
+    def log_request(self, code="-", size="-"):
+        # Havoladagi maxfiy kalitlar (key, open) jurnalga tushmasin: faqat yo'l yoziladi.
+        self.log_message('"%s %s" %s', self.command, self.path.split("?")[0], str(getattr(code, "value", code)))
+
     def _send(self, status: int, body: str, ctype: str) -> None:
         data = body.encode("utf-8")
         self.send_response(status)

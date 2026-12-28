@@ -115,6 +115,10 @@ def handle_post(body: bytes) -> tuple[int, dict]:
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
+    def log_request(self, code="-", size="-"):
+        # Havoladagi maxfiy kalitlar (key, open) jurnalga tushmasin: faqat yo'l yoziladi.
+        self.log_message('"%s %s" %s', self.command, self.path.split("?")[0], str(getattr(code, "value", code)))
+
     def _reply(self, status: int, payload: dict | str) -> None:
         page = isinstance(payload, str)
         data = (payload if page else json.dumps(payload, ensure_ascii=False)).encode("utf-8")

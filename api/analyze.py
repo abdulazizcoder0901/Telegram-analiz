@@ -741,6 +741,10 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
+    def log_request(self, code="-", size="-"):
+        # Havoladagi maxfiy kalitlar (key, open) jurnalga tushmasin: faqat yo'l yoziladi.
+        self.log_message('"%s %s" %s', self.command, self.path.split("?")[0], str(getattr(code, "value", code)))
+
     def do_GET(self):
         status, content_type, body, headers = run(parse_qs(urlparse(self.path).query))
         data = body.encode("utf-8")

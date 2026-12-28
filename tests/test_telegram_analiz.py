@@ -342,6 +342,21 @@ class DoorTests(unittest.TestCase):
         self.assertEqual(api.handle_post(header, body, env={}, store=store)[1]["action"], "join")
         self.assertEqual(door.load_feed(store, "junior_ITacademy")[0][0]["n"], "@ali")
 
+    def test_secret_links_stay_out_of_logs(self):
+        import importlib.util
+        import io
+        from unittest import mock
+        for path in sorted((Path(__file__).parent.parent / "api").glob("*.py")):
+            spec = importlib.util.spec_from_file_location("log_" + path.stem, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            h = mod.handler.__new__(mod.handler)
+            h.command, h.path, h.client_address = "GET", "/api/x?key=MAXFIY&open=MAXFIY", ("127.0.0.1", 1)
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                h.log_request(200)
+            self.assertIn("/api/x", err.getvalue(), path.name)
+            self.assertNotIn("MAXFIY", err.getvalue(), path.name)
+
     def test_scenes_play_without_buttons(self):
         from telegram_analiz import door
         card = door.render({"net": 1, "goal": 50, "at": "", "posts": None})

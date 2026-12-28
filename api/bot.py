@@ -73,6 +73,10 @@ def handle_get(query, env=None, api_factory=None):
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
+    def log_request(self, code="-", size="-"):
+        # Havoladagi maxfiy kalitlar (key, open) jurnalga tushmasin: faqat yo'l yoziladi.
+        self.log_message('"%s %s" %s', self.command, self.path.split("?")[0], str(getattr(code, "value", code)))
+
     def _reply(self, status, payload):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)

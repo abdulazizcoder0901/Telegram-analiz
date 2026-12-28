@@ -46,6 +46,10 @@ def handle(query: dict[str, list[str]], cookie_header: str) -> tuple[int, dict, 
 
 
 class handler(BaseHTTPRequestHandler):  # Vercel shu nomni qidiradi
+    def log_request(self, code="-", size="-"):
+        # Havoladagi maxfiy kalitlar (key, open) jurnalga tushmasin: faqat yo'l yoziladi.
+        self.log_message('"%s %s" %s', self.command, self.path.split("?")[0], str(getattr(code, "value", code)))
+
     def do_GET(self):
         try:
             status, payload, headers = handle(parse_qs(urlparse(self.path).query), self.headers.get("Cookie") or "")
