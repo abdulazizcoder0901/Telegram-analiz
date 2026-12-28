@@ -758,7 +758,7 @@ class FollowersTests(unittest.TestCase):
             "columns": [xs, ["y0", *[2] * (len(xs) - 1)], ["y1", *[1] * (len(xs) - 1)]],
             "names": {"y0": "Search", "y1": "Channels"}}
 
-        def fake_fetch(channel):
+        def fake_fetch(channel, media_ids=None):
             if fail:
                 raise RuntimeError("tarmoq xatosi")
             return raw
@@ -789,7 +789,9 @@ class FollowersTests(unittest.TestCase):
                       "Bildirishnoma yoqilgan", "Post boshiga ko'rish", "Har kuni qo'shilgan va chiqib ketgan",
                       "Kunlar bo'yicha jadval", "Yangi obunachilar qayerdan keldi", "Qidiruv"):
             self.assertIn(label, text)
-        self.assertIn("−55 (1.04%)", text)  # Telegram'dagidek o'zgarish
+        self.assertNotIn("−55 (1.04%)", text)  # Telegram'ning 7 kunligi davr o'zgarishi bilan adashtirmasin
+        self.assertIn("Telegram'ning o'z hisobi", text.split("id='more-posts'")[1])
+        self.assertIn("obunachilar <b>5 237</b>", text)  # tepadagi son ham kartochkadagidek
         main_part = body.split("<section id='p-main'")[1]
         self.assertLess(main_part.index("class='followers'"), main_part.index("<h2 class='sec'>Postlar</h2>"))
 
@@ -800,6 +802,77 @@ class FollowersTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Telegram statistikasini olib bo", body)
         self.assertIn("id='tab-tips'", body)
+
+
+class PostImpactTests(unittest.TestCase):
+    def posts(self):
+        from datetime import datetime
+        from telegram_analiz.loader import Message
+        return [Message(1, datetime(2026, 12, 24, 10), "k", "k", "eski", "message", "photo", views=1000),
+                Message(2, datetime(2026, 12, 26, 10), "k", "k", "<b>yangi</b>", "message", "video_file", views=500, link="https://t.me/k/2"),
+                Message(3, datetime(2026, 12, 27, 18), "k", "k", "", "message", "album", views=None)]
+
+    def rows(self):
+        from datetime import date, datetime, timezone
+        from telegram_analiz import impact
+        from telegram_analiz.scraper import parse_tz
+        members = {"xesh1": {"j": ["2026-12-26T05:00:00+00:00", "2026-12-27T14:00:00+00:00"], "l": ["2026-12-27T05:00:01+00:00"]},
+                   "xesh2": {"j": ["2026-12-26T04:59:59+00:00", "2026-12-27T05:00:00+00:00"], "l": ["2026-12-26T08:00:00+00:00"]}}
+        series = {date(2026, 12, 24): {"joined": 50, "left": 20}, date(2026, 12, 26): {"joined": 2, "left": 1},
+                  date(2026, 12, 27): {"joined": 2, "left": 1}}
+        return impact.compute(self.posts(), members, series, {2: {"leads": 5}}, parse_tz("+5"),
+                              datetime(2026, 12, 27, 15, tzinfo=timezone.utc))
+
+    def test_joins_leaves_and_leads_within_24_hours(self):
+        new, mid, old = self.rows()
+        self.assertEqual((mid["joined"], mid["left"], mid["leads"], mid["per_100_views"], mid["partial"]), (2, 1, 5, 1.0, False))
+        self.assertEqual((new["joined"], new["left"], new["leads"], new["partial"]), (1, 0, 0, True))
+        self.assertEqual((old["joined"], old["left"]), (None, None))  # jurnal bu kunni to'liq ko'rmagan
+        self.assertEqual((mid["type"], new["type"]), ("Video", "Albom"))
+
+    def test_table_hides_member_hashes_and_escapes_text(self):
+        from telegram_analiz import impact
+        page = impact.render(self.rows())
+        self.assertNotIn("xesh", page)
+        self.assertNotIn("<b>yangi", page)
+        self.assertIn("hozircha", page)
+        self.assertNotIn("class='im-more'", page)
+        self.assertEqual(impact.render([]), "")
+        self.assertIn("Yana 5 ta postni", impact.render(self.rows()[:1] * 20))
+
+    def test_hidden_post_types_are_asked_once(self):
+        from telegram_analiz import post_media
+        from telegram_analiz.history import HistoryStore, JSONStore
+        js = JSONStore(HistoryStore("https://x", "t", opener=FakeRedis()))
+        posts = {m.id: m for m in self.posts()}
+        posts[1].media_type = posts[3].media_type = "unsupported"
+        self.assertEqual(post_media.wanted(js, "junior_ITacademy"), [])
+        self.assertEqual(post_media.apply(js, "junior_ITacademy", posts), 0)
+        self.assertEqual(post_media.wanted(js, "junior_ITacademy"), [3, 1])
+        post_media.save(js, "junior_ITacademy", {"3": {"media": "video_file", "text": "Asl matn"}, "1": {"media": None, "text": "x"}})
+        self.assertEqual(post_media.wanted(js, "junior_ITacademy"), [])
+        self.assertEqual(post_media.apply(js, "junior_ITacademy", posts), 2)
+        self.assertEqual((posts[3].media_type, posts[3].text, posts[1].media_type, posts[1].text), ("video_file", "Asl matn", None, "eski"))
+
+    def test_telegram_message_kinds(self):
+        import asyncio
+        from datetime import datetime, timezone
+        from types import SimpleNamespace as N
+        from telegram_analiz import admin_stats
+
+        def media(name):
+            return type(name, (), {})()
+        when = datetime(2026, 12, 26, tzinfo=timezone.utc)
+        found = [N(id=1, date=when, message="havola", media=media("MessageMediaWebPage"), photo=object()),
+                 N(id=2, date=when, message="", media=media("MessageMediaDocument"), video=object()),
+                 N(id=3, date=when, message="", media=media("MessageMediaPhoto"), photo=object(), grouped_id=7),
+                 N(id=4, date=when, message="", media=media("MessageMediaGiveaway")), None]
+
+        class Client:
+            async def get_messages(self, entity, ids):
+                return found
+        out = asyncio.run(admin_stats._post_media(Client(), None, [1, 2, 3, 4, 5]))
+        self.assertEqual([out[k]["media"] for k in "12345"], [None, "video_file", "album", "other", "other"])
 
 
 class PlanTests(unittest.TestCase):
@@ -1094,7 +1167,7 @@ class AdminLockTests(unittest.TestCase):
         for _ in range(2):
             mod, env, raw = FollowersTests._api(FollowersTests())
 
-            def fetch(channel, raw=raw):
+            def fetch(channel, media_ids=None, raw=raw):
                 calls["n"] += 1
                 return raw
             mod.fetch_admin = fetch
@@ -1131,7 +1204,7 @@ class AdminLockTests(unittest.TestCase):
     def test_failed_session_shows_visible_warning_and_is_not_retried_by_others(self):
         (a, b), env, patches, fake, calls = self._two_instances()
 
-        def dead(channel):
+        def dead(channel, media_ids=None):
             calls["n"] += 1
             raise ExportError("Telegram sessiyasi yaroqsiz yoki bekor qilingan. make_session bilan yangi TG_SESSION yarating.")
         a.fetch_admin = b.fetch_admin = dead
@@ -1433,7 +1506,7 @@ class PrivateChannelTests(unittest.TestCase):
             _, _, js, _ = mod.run({"month": ["2026-10"], "format": ["json"]})
         self.assertEqual(status, 200)
         d = json.loads(js)
-        self.assertEqual((d["totals"]["messages"], d["chat"]["subscribers"]), (2, 5849))
+        self.assertEqual((d["totals"]["messages"], d["chat"]["subscribers"]), (2, 5237))  # statistikadagi son
         self.assertEqual(d["channel"]["total_views"], 3300)
         self.assertEqual(d["similar_channels"][0]["username"], "boshqa_it")
         self.assertEqual((d["comments"]["total"], d["comments"]["top_posts"][0]["comments"]), (23, 23))
@@ -1600,7 +1673,7 @@ class SessionSourceTests(unittest.TestCase):
             raise OSError("baza yo'q")
         mod, env, store = self._run(broken)
         calls = []
-        mod.fetch_admin = lambda channel: calls.append(channel)
+        mod.fetch_admin = lambda channel, media_ids=None: calls.append(channel)
         with env, store:
             entry = mod.admin_data("junior_ITacademy", 1.0)
         self.assertEqual(calls, [])

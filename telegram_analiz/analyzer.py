@@ -27,6 +27,7 @@ MEDIA_LABELS = {
     "location": "Joylashuv",
     "contact": "Kontakt",
     "album": "Albom",
+    "other": "Boshqa",
     "unsupported": "Vebda ko'rinmaydi",
 }
 
@@ -390,7 +391,7 @@ def _recommendations(s: dict[str, Any], chat: Chat) -> list[str]:
         if used and best and best["avg_views"] > used["avg_views"] * 1.1:
             tips.append(f"Ko'p postlar soat {s['most_used_hour']:02d}:00 da chiqadi (o'rtacha {used['avg_views']} ko'rish), "
                         f"lekin {s['best_hour']:02d}:00 dagi postlar o'rtacha {best['avg_views']} ko'rish olgan.")
-    types = [r for r in s["views_by_type"] if r["posts"] >= 10 and r["key"] != MEDIA_LABELS["unsupported"]]
+    types = [r for r in s["views_by_type"] if r["posts"] >= 10 and r["key"] not in (MEDIA_LABELS["unsupported"], MEDIA_LABELS["other"])]
     if len(types) >= 2:
         best, worst = types[0], types[-1]
         if best["avg_views"] > worst["avg_views"] * 1.15:

@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from telegram_analiz import admin_stats, audience, churn, door, history, leads, plan  # noqa: E402
+from telegram_analiz import admin_stats, audience, churn, door, history, impact, leads, plan, post_media  # noqa: E402
 from telegram_analiz.analyzer import analyze  # noqa: E402
 from telegram_analiz.filters import (  # noqa: E402
     MONTHS_FULL,
@@ -41,6 +41,7 @@ from telegram_analiz.report import (  # noqa: E402
     CSS,
     render_churn_card,
     render_followers_block,
+    render_tg_overview,
     render_leads_block,
     render_plan_panel,
     render_toolbar,
@@ -91,12 +92,12 @@ def private_channel_ref(channel: str) -> str | None:
     return ref if ref and channel == DEFAULT_CHANNEL else None
 
 
-def fetch_admin(channel: str) -> dict:
+def fetch_admin(channel: str, media_ids: list[int] | None = None) -> dict:
     """Telegram admin statistikasi (TG_API_* kalitlari va ulangan sessiya bilan)."""
     private = private_channel_ref(channel)
     return admin_stats.fetch_stats(private or "@" + channel, int(os.environ["TG_API_ID"]),
                                    os.environ["TG_API_HASH"], telegram_session(),
-                                   timeout=ADMIN_TIMEOUT, with_posts=bool(private))
+                                   timeout=ADMIN_TIMEOUT, with_posts=bool(private), media_ids=media_ids)
 
 
 def posts_entry(raw: dict, tz, fetched: float) -> dict:
@@ -116,6 +117,33 @@ def posts_entry(raw: dict, tz, fetched: float) -> dict:
     return {"fetched": fetched, "posts": posts, "complete": False,
             "info": {"title": info.get("title"), "description": info.get("description"),
                      "subscribers": info.get("subscribers")}}
+
+
+def media_wanted(js, channel: str) -> list[int]:
+    try:
+        return post_media.wanted(js, channel) if js else []
+    except Exception as exc:  # noqa: BLE001
+        print(f"[media] navbatni o'qib bo'lmadi: {type(exc).__name__}", flush=True)
+        return []
+
+
+def remember_media(js, channel: str, raw: dict) -> None:
+    found, error = raw.pop("post_media", None) or {}, raw.pop("post_media_error", None)
+    try:
+        post_media.save(js, channel, found)
+    except Exception as exc:  # noqa: BLE001
+        error = type(exc).__name__
+    print(f"[media] {len(found)} ta post turi aniqlandi" + (f", xato: {error}" if error else ""), flush=True)
+
+
+def apply_media(channel: str, posts: dict) -> None:
+    store = history.store_from_env()
+    if not store or not admin_configured():
+        return
+    try:
+        post_media.apply(history.JSONStore(store), channel, posts)
+    except Exception as exc:  # noqa: BLE001 — sahifa turi noma'lum postlar bilan ham ochiladi
+        print(f"[media] o'qib bo'lmadi: {type(exc).__name__}", flush=True)
 
 
 ADMIN_LOCK_SECONDS = 90  # shu vaqt ichida Telegram'ga faqat bitta nusxa ulanadi
@@ -171,7 +199,10 @@ def admin_data(channel: str, min_fetched: float) -> dict | None:
         if locked:
             attempted = now
             try:
-                raw = fetch_admin(channel)
+                ids = media_wanted(js, channel)
+                raw = fetch_admin(channel, ids) if ids else fetch_admin(channel)
+                if ids:
+                    remember_media(js, channel, raw)
                 scene = door.pop_names(raw)  # ismlar umumiy keshga tushmaydi
                 if js and "member_events" in raw and not raw.get("member_events_error"):
                     try:
@@ -320,6 +351,11 @@ def views_ratio(posts, today: date) -> float | None:
     return round(recent / before, 2) if recent and before else None
 
 
+def net_on(series: dict, day: date) -> float | None:
+    row = series.get(day) or {}
+    return row["joined"] - row["left"] if row.get("joined") is not None and row.get("left") is not None else None
+
+
 def followers_section(entry: dict | None, start: date | None, end: date | None, tz,
                       channel: str = DEFAULT_CHANNEL, today: date | None = None,
                       posts_ratio: float | None = None) -> tuple[str, dict | None]:
@@ -368,7 +404,8 @@ def followers_section(entry: dict | None, start: date | None, end: date | None, 
     fetched += " · tarix saqlanmoqda" if entry.get("stored") and fetched else ""
     block = render_followers_block(summary=summary, raw=entry["raw"], sources=sources, error=error,
                                    fetched_label=fetched, month_start=month_start, source_days=source_days,
-                                   scene=scene)
+                                   scene=scene, today=(today or date.today()).isoformat(),
+                                   today_net=net_on(series, today or date.today()))
     return block, summary
 
 
@@ -573,6 +610,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
             # Post ostidagi "+" lar ham Telegram javobini kutish bilan parallel o'qiladi.
             lead_data = lead_rows(channel, entry, since, today, min_fetched)
             admin_entry = admin_future.result()
+        apply_media(channel, entry["posts"])
 
     if refresh:
         # Yangi ma'lumot olindi: shu vaqtni "v" qilib qayta yo'naltiramiz, keyingi barcha
@@ -583,6 +621,8 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         return 302, "text/plain; charset=utf-8", "", {"Location": location, "Cache-Control": "no-store"}
 
     chat = _build_chat(channel, list(entry["posts"].values()), entry["info"])
+    # Obunachilar soni hamma joyda bitta: ochiq sahifadagi son Telegram statistikasidan bir oz orqada yuradi.
+    chat.subscribers = (((admin_entry or {}).get("raw") or {}).get("followers") or {}).get("current") or chat.subscribers
     filtered = filter_range(chat, start, end, filters.types)
     result = analyze(filtered, top_n=10)
 
@@ -624,7 +664,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
             "spikes": [{k: v for k, v in sp.items() if k != "posts"} for sp in churn_ins.get("spikes", [])]}
 
     # Lidlar: post ostidagi "+" lar. Ochiq izoh sahifasi bo'lmasa (yopiq kanal) bo'lim chiqmaydi.
-    leads_html, plan_leads, lead_warning = "", None, None
+    leads_html, plan_leads, lead_warning, post_leads = "", None, None, None
     if lead_data is not None:
         cur, lead_prev, plan_leads, lead_warning = leads_section(lead_data, entry, chat, filters, start, end, comp,
                                                                  (plan_start, plan_end), today, tz)
@@ -633,8 +673,16 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
         leads_html = render_leads_block(cur, lead_prev, start, last, elapsed)
         if cur is not None:
             result["leads"] = cur
+            post_leads = {row["id"]: row for row in cur["posts"]}
         if lead_warning:
             cache_headers = {"Cache-Control": "no-store"}
+
+    # Postlar natijasi. Davrdan oldin chiqqan, lekin davr ichida lid bergan postlar ham kiradi.
+    impact_posts = [m for m in filtered.messages if m.kind == "message"]
+    extra_ids = set(post_leads or {}) - {m.id for m in impact_posts}
+    impact_posts += [entry["posts"][i] for i in extra_ids if i in entry["posts"]]
+    result["impact"] = impact.compute(impact_posts, ((admin_entry or {}).get("members") or {}).get("rows"),
+                                      (admin_entry or {}).get("series"), post_leads, tz, datetime.now(tz))
 
     # Plan bo'limi uchun shu oyning avtomatik faktlari.
     plan_posts = analyze(filter_range(chat, plan_start, plan_end), top_n=1)
@@ -736,7 +784,8 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     )
     page = to_html(result, top_html=toolbar, show_header=False, compare=compare, web=True,
                    main_top_html=followers_html + leads_html + "<h2 class='sec'>Postlar</h2>", plan_html=render_plan_panel(plan_ctx),
-                   tips_top_html=render_churn_card(churn_ins))
+                   tips_top_html=render_churn_card(churn_ins), posts_html=impact.render(result["impact"]),
+                   posts_more_html=render_tg_overview(raw_admin))
     return 200, "text/html; charset=utf-8", page, cache_headers
 
 

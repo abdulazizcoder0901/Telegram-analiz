@@ -8,7 +8,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from . import charts, door, scenes
+from . import charts, door, impact, scenes
 from .analyzer import WEEKDAYS
 
 
@@ -282,6 +282,7 @@ main>*:not(.tb){transition:opacity .2s}.loading main>*:not(.tb){opacity:.45;poin
 .tabs [role=tab]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .badge{font:600 12px var(--font-num);background:var(--chip);color:var(--fg);border-radius:999px;padding:1px 8px}
 .kpi .d{font:500 12px var(--font-num);margin-top:4px;color:var(--muted)}.kpi .d.up{color:var(--good)}.kpi .d.down{color:var(--bad)}
+.kpi .kh{font-size:12px;line-height:1.35;color:var(--muted);margin-top:6px}
 .kpi .v.up{color:var(--good)}.kpi .v.down{color:var(--bad)}
 .sec{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:22px 0 0;font-weight:600}
 .followers .grid{margin-top:10px}
@@ -291,6 +292,8 @@ details.card{padding:0;interpolate-size:allow-keywords}details.card>summary{disp
 details.card>summary::-webkit-details-marker{display:none}details.card>summary::after{content:"";flex:none;width:30px;height:30px;margin-left:auto;border-radius:50%;background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' fill='none' stroke='%238496ad' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13l5 5 5-5'/%3E%3C/svg%3E");transition:transform .25s}
 details.card[open]>summary::after{transform:rotate(180deg)}details.card>summary:hover::after{background-color:var(--chip)}details.card>summary:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
 details.card>:not(summary){margin-inline:18px;margin-bottom:18px}
+.fold summary small{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}.fold h3{font-size:16px;margin:0 0 12px}
+.fold>div{padding-top:10px}.fold .card{padding:0;border:0;box-shadow:none;background:none;margin:0 0 28px}.fold .grid .kpi{box-shadow:none}
 details.card::details-content{height:0;overflow:clip;transition:height .28s ease,content-visibility .28s allow-discrete}details.card[open]::details-content{height:auto}
 @media (prefers-reduced-motion:reduce){details.card::details-content,details.card>summary::after,.kpi{transition:none}}
 .setup{border-style:dashed}
@@ -581,6 +584,8 @@ def render_followers_block(
     month_start: dict[str, Any] | None = None,
     source_days: dict[str, dict[str, float]] | None = None,
     scene: dict[str, Any] | None = None,
+    today: str = "",
+    today_net: float | None = None,
 ) -> str:
     """Saytdagi "Obunachilar" bo'limi (Telegram admin statistikasi)."""
     from .admin_stats import _signed, follower_charts
@@ -603,15 +608,6 @@ def render_followers_block(
     def num(v):
         return _n(int(v)) if v is not None else "—"
 
-    def tg_delta(v: dict[str, Any] | None) -> str:
-        if not v or v.get("previous") in (None, 0):
-            return ""
-        diff = v["current"] - v["previous"]
-        pct = abs(diff) / v["previous"] * 100
-        cls = "up" if diff > 0 else "down" if diff < 0 else ""
-        sign = "+" if diff > 0 else "−" if diff < 0 else ""
-        return f"<div class='d {cls}'>{sign}{_n(round(abs(diff)))} ({pct:.2f}%)</div>"
-
     raw = raw or {}
     start = summary["from"]
     starts_on_first = start.endswith("-01")
@@ -622,29 +618,30 @@ def render_followers_block(
     if ms or starts_on_first:
         d = date_of(ms.get("date") or start)
         ms_sub = f"<div class='d'>{d.day}-{_MONTHS_SHORT[d.month]} holati</div>"
+    now_total = (raw.get("followers") or {}).get("current")
+    now_sub = "<div class='d'>hozir</div>"
+    if today_net is not None:
+        cls = "up" if today_net > 0 else "down" if today_net < 0 else ""
+        now_sub = f"<div class='d {cls}'>bugun {_signed(today_net)}</div>"
     tiles = [
-        ("Obunachilar", num((raw.get("followers") or {}).get("current") or summary["end_total"]),
-         "", tg_delta(raw.get("followers"))),
+        ("Obunachilar", num(now_total or summary["end_total"]), "", now_sub),
         ("Oy boshida", num(ms_total), "", ms_sub),
     ]
     if not starts_on_first:
         tiles.append(("Davr boshida", num(summary["start_total"]), "", f"<div class='d'>{esc(start)}</div>"))
+    if not (now_total and summary["to"] == today):  # davr bugun tugasa, bu son "Obunachilar"ning o'zi
+        tiles.append(("Davr oxirida", num(summary["end_total"]), "", f"<div class='d'>{esc(summary['to'])}</div>"))
     tiles += [
-        ("Davr oxirida", num(summary["end_total"]), "", f"<div class='d'>{esc(summary['to'])}</div>"),
         ("Qo'shildi", "+" + num(summary["joined"]), "up", ""),
         ("Chiqib ketdi", "−" + num(summary["left"]), "down", ""),
         ("Sof o'zgarish", _signed(change), "up" if change and change > 0 else "down" if change and change < 0 else "",
-         f"<div class='d'>{summary['growth_pct']:+.2f}%</div>" if summary.get("growth_pct") is not None else ""),
+         f"<div class='d'>{summary['growth_pct']:+.2f}% {'oy' if starts_on_first else 'davr'} boshiga nisbatan</div>"
+         if summary.get("growth_pct") is not None else ""),
     ]
     en = raw.get("enabled_notifications") or {}
     if en.get("total"):
-        tiles.append(("Bildirishnoma yoqilgan", f"{100 * en['part'] / en['total']:.2f}%", "", ""))
-    overview = [("Post boshiga ko'rish", raw.get("views_per_post")),
-                ("Post boshiga ulashish", raw.get("shares_per_post")),
-                ("Post boshiga reaksiya", raw.get("reactions_per_post"))]
-    for label, v in overview:
-        if v and v.get("current") is not None:
-            tiles.append((label, num(v["current"]), "", tg_delta(v)))
+        tiles.append(("Bildirishnoma yoqilgan", f"{100 * en['part'] / en['total']:.1f}%", "",
+                      "<div class='d'>shuncha obunachida ovozi yoniq</div>"))
 
     aud = summary.get("audience")
     toggles = {"Qo'shildi": "aud-joined", "Chiqib ketdi": "aud-left"} if aud else {}
@@ -665,7 +662,7 @@ def render_followers_block(
     parts.append("<div class='two'>" + "".join(follower_charts(days)) + "</div>")
     rows = [[d["date"], num(d["total"]), "+" + num(d["joined"]) if d["joined"] is not None else "—",
              "−" + num(d["left"]) if d["left"] is not None else "—", _signed(d["net"])] for d in reversed(days)]
-    parts.append("<details class='card'><summary>Kunlar bo'yicha jadval</summary>" +
+    parts.append("<details class='card' id='more-days'><summary>Kunlar bo'yicha jadval</summary>" +
                  _table(["Sana", "Jami", "Qo'shildi", "Chiqdi", "Sof"], rows) + "</details>")
     if sources:
         total = sum(v for _, v in sources) or 1
@@ -679,14 +676,33 @@ def render_followers_block(
     if not summary["complete"]:
         notes.append(f"Statistika davrning faqat {format_range(date_of(summary['from']), date_of(summary['to']))} "
                      "qismini qamraydi.")
-    if raw.get("period"):
-        notes.append("Post boshiga ko'rsatkichlar va o'zgarishlar — Telegram'ning o'z davri: "
-                     f"{raw['period']['min'][:10]} — {raw['period']['max'][:10]}, oldingi shuncha kunga nisbatan.")
     if fetched_label:
         notes.append(f"Telegram admin statistikasi · {fetched_label}")
     parts.append("".join(f"<p class='muted note'>{esc(n)}</p>" for n in notes))
     parts.append("</section>")
     return "".join(parts)
+
+
+def render_tg_overview(raw: dict[str, Any] | None) -> str:
+    """Telegram'ning o'z "post boshiga" hisobi: davri saytdagi davrdan boshqa, shuning uchun "Batafsil"da turadi."""
+    from .filters import format_range
+
+    raw = raw or {}
+    tiles = []
+    for label, key in (("Post boshiga ko'rish", "views_per_post"), ("Post boshiga ulashish", "shares_per_post"),
+                       ("Post boshiga reaksiya", "reactions_per_post")):
+        v = raw.get(key)
+        if not v or v.get("current") is None:
+            continue
+        delta = _delta(v["current"], v["previous"]) if v.get("previous") else ""
+        tiles.append(f"<div class='kpi'><div class='k'>{html.escape(label)}</div><div class='v'>{_n(int(v['current']))}</div>{delta}</div>")
+    if not tiles:
+        return ""
+    period = raw.get("period") or {}
+    when = f": {format_range(date_of(period['min']), date_of(period['max']))}" if period else ""
+    return (f"<h3>Telegram'ning o'z hisobi{html.escape(when)}</h3><div class='grid'>{''.join(tiles)}</div>"
+            "<p class='muted note'>Bu sonlar siz tanlagan davr uchun emas, Telegram hisoblagan oxirgi kunlar uchun. "
+            "Foizlar undan oldingi shuncha kunga nisbatan.</p>")
 
 
 def render_leads_block(cur: dict[str, Any] | None, prev: dict[str, Any] | None, start: Any, end: Any,
@@ -718,16 +734,6 @@ def render_leads_block(cur: dict[str, Any] | None, prev: dict[str, Any] | None, 
             "leads", "Kuniga nechta lid keldi", [charts.day_label(d) for d in days],
             [charts.series("lid", [cur["by_day"].get(d.isoformat(), 0) for d in days], "lead")],
             titles=[charts.day_title(d) for d in days]))
-    if cur["posts"]:
-        rows = []
-        for p in cur["posts"][:12]:
-            text = esc(p["text"] or "Matnsiz post")
-            cell = f"<a href='{esc(p['link'])}' target='_blank' rel='noopener'>{text}</a>" if p["link"] else p["text"] or "Matnsiz post"
-            d = date_of(p["date"][:10]) if p["date"] else None
-            rows.append([f"{d.day}-{_MONTHS_SHORT[d.month]}" if d else "—", p["leads"], p["waiting"], p["views"] if p["views"] is not None else "—",
-                         p["per_100_views"] if p["per_100_views"] is not None else "—", cell])
-        parts.append("<div class='card'><h2>Qaysi post ko'p lid berdi</h2>" + _table(
-            ["Post sanasi", "Lid", "Javobsiz", "Ko'rish", "100 ko'rishga", "Post"], rows) + "</div>")
     note = ("Lid — post ostida \"+\" yozgan odam. Bir odam davrda bir marta sanaladi. Qo'ng'iroqdan keyingi sifatli lidlar "
             "bu yerda ko'rinmaydi, ular CRM'da.")
     if cur["unnamed"]:
@@ -868,14 +874,14 @@ def date_of(value: str):
 
 
 def _delta(cur: float | None, prev: float | None, points: bool = False) -> str:
-    """KPI ostidagi o'zgarish: ↑ 12% / ↓ 3 p.p."""
+    """KPI ostidagi o'zgarish: ↑ 12% / ↓ 3 foiz punkt."""
     if cur is None or prev is None:
         return "<div class='d'>solishtirish yo'q</div>"
     if points:
         diff = round(cur - prev, 2)
         cls = "up" if diff > 0 else "down" if diff < 0 else ""
         arrow = "↑" if diff > 0 else "↓" if diff < 0 else "≈"
-        return f"<div class='d {cls}'>{arrow} {abs(diff):g} p.p.</div>"
+        return f"<div class='d {cls}'>{arrow} {abs(diff):g} foiz punkt</div>"
     if not prev:
         return "<div class='d'>oldin 0</div>" if cur else "<div class='d'>≈ 0%</div>"
     pct = (cur - prev) / prev * 100
@@ -910,7 +916,7 @@ def _legacy_kpis(c: dict[str, Any], t: dict[str, Any], ch: dict[str, Any] | None
 
 def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
             compare: dict[str, Any] | None = None, web: bool = False, main_top_html: str = "",
-            plan_html: str = "", tips_top_html: str = "") -> str:
+            plan_html: str = "", tips_top_html: str = "", posts_html: str = "", posts_more_html: str = "") -> str:
     """web=True (sayt): "Asosiy"/"Tavsiyalar" bo'limlari va KPI'lar ostida solishtirish davriga
     nisbatan o'zgarish (compare berilgan bo'lsa)."""
     c, t = r["chat"], r["totals"]
@@ -950,26 +956,37 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
         delta = _delta if compare is not None else (lambda *_a, **_k: "")
 
         tiles = [
-            ("Postlar", _n(t["messages"]), delta(t["messages"], prev(pt.get("messages", 0)))),
-            ("Ko'rishlar jami", _n(ch["total_views"]), delta(ch["total_views"], prev(pc.get("total_views", 0)))),
-            ("O'rtacha ko'rish", _n(ch["avg_views"]), delta(ch["avg_views"], prev(pc.get("avg_views")))),
-            ("Mediana ko'rish", _n(ch["median_views"]), delta(ch["median_views"], prev(pc.get("median_views")))),
-            ("Reaksiyalar", _n(t["reactions"]), delta(t["reactions"], prev(pt.get("reactions", 0)))),
+            ("Postlar", _n(t["messages"]), delta(t["messages"], prev(pt.get("messages", 0))), ""),
+            ("Ko'rishlar jami", _n(ch["total_views"]), delta(ch["total_views"], prev(pc.get("total_views", 0))), ""),
+            ("O'rtacha ko'rish", _n(ch["avg_views"]), delta(ch["avg_views"], prev(pc.get("avg_views"))),
+             "bitta postni shuncha odam ko'radi"),
+            ("Odatdagi post ko'rishi", _n(ch["median_views"]), delta(ch["median_views"], prev(pc.get("median_views"))),
+             "mediana: postlarning yarmi bundan ko'p, yarmi kam"),
+            ("Reaksiyalar", _n(t["reactions"]), delta(t["reactions"], prev(pt.get("reactions", 0))), ""),
             ("Reaksiya darajasi", f"{ch['avg_reaction_rate_pct']}%",
-             delta(ch["avg_reaction_rate_pct"], prev(pc.get("avg_reaction_rate_pct")), points=True)),
+             delta(ch["avg_reaction_rate_pct"], prev(pc.get("avg_reaction_rate_pct")), points=True),
+             "ko'rganlarning shuncha qismi reaksiya bosadi"),
         ]
         if ch["err_pct"] is not None:
-            tiles.append(("ERR", f"{ch['err_pct']}%", delta(ch["err_pct"], prev(pc.get("err_pct")), points=True)))
+            tiles.append(("Qamrov (ERR)", f"{ch['err_pct']}%", delta(ch["err_pct"], prev(pc.get("err_pct")), points=True),
+                          "obunachilarning shuncha qismi postni ko'radi"))
         if c.get("subscribers") and "class='followers'" not in main_top_html:
-            tiles.append(("Obunachilar", _n(c["subscribers"]), "<div class='d'>hozir</div>"))
+            tiles.append(("Obunachilar", _n(c["subscribers"]), "<div class='d'>hozir</div>", ""))
         body.append("<div class='grid'>" + "".join(
-            f"<div class='kpi'><div class='k'>{esc(k)}</div><div class='v'>{esc(v)}</div>{d}</div>"
-            for k, v, d in tiles
+            f"<div class='kpi'><div class='k'>{esc(k)}</div><div class='v'>{esc(v)}</div>{d}"
+            + (f"<div class='kh'>{esc(h)}</div>" if h else "") + "</div>"
+            for k, v, d, h in tiles
         ) + "</div>")
+        cmp = (r.get("filters") or {}).get("compare")
+        if cmp and have:
+            from .filters import format_range
+            body.append("<p class='muted note'>Lidlar va postlar yonidagi foizlar "
+                        f"{esc(format_range(date_of(cmp['from']), date_of(cmp['to'])))} davriga nisbatan.</p>")
     else:
         body.append(_legacy_kpis(c, t, ch))
     body.append(f"<p class='muted'>{t['first_message'][:10]} — {t['last_message'][:10]} · "
                 f"eng faol kun {t['busiest_day']['date']} ({t['busiest_day']['messages']} ta)</p>")
+    body.append(posts_html)
 
     if ch:
         if ch["recommendations"] and not tabs:
@@ -999,12 +1016,13 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
             titles=[f"{h:02d}:00 – {h:02d}:59" for h in range(24)], weak=weak,
             extra=[{"n": "post", "v": [_n(hv.get(h, {}).get("posts", 0)) for h in range(24)]}],
             note=f"Och rangli ustunlar: {min_posts} tadan kam post chiqqan soatlar, ularga ishonib bo'lmaydi."))
+        fold_from = len(body)
         body.append("<div class='two'>")
         body.append("<div class='card'><h2>Post turi bo'yicha</h2>" + _table(
-            ["Tur", "Postlar", "O'rt. ko'rish", "Mediana"],
+            ["Tur", "Postlar", "O'rt. ko'rish", "Odatdagisi"],
             [[x["key"], x["posts"], x["avg_views"], x["median_views"]] for x in ch["views_by_type"]]) + "</div>")
         body.append("<div class='card'><h2>Matn uzunligi bo'yicha</h2>" + _table(
-            ["Belgilar", "Postlar", "O'rt. ko'rish", "Mediana"],
+            ["Belgilar", "Postlar", "O'rt. ko'rish", "Odatdagisi"],
             [[x["key"], x["posts"], x["avg_views"], x["median_views"]] for x in ch["views_by_length"]]) + "</div>")
         body.append("</div>")
         body.append("<div class='card'><h2>Eng ko'p ko'rilgan postlar</h2>" + _table(
@@ -1014,7 +1032,11 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
                 ["Sana", "Ko'rish", "Reaksiya", "Tur", "Post"], _post_rows(ch["top_reacted"][:10])) + "</div>")
         body.append("<div class='card'><h2>Eng kam ko'rilgan postlar</h2>" + _table(
             ["Sana", "Ko'rish", "Reaksiya", "Tur", "Post"], _post_rows(ch["worst_posts"])) + "</div>")
+        if tabs:
+            body.append(posts_more_html)
+            _fold(body, fold_from, "more-posts", "Postlar bo'yicha batafsil", "turi, uzunligi, eng ko'p va eng kam ko'rilganlari")
 
+    fold_from = len(body)
     a = r["activity"]
     body.append("<div class='card'><h2>Faollik: hafta kuni × soat</h2>" + _svg_heatmap(a["heatmap"]) + "</div>")
     body.append("<div class='two'>")
@@ -1042,12 +1064,21 @@ def to_html(r: dict[str, Any], top_html: str = "", show_header: bool = True,
         if cn.get(key):
             body.append(f"<div class='card'><h2>{label}</h2>{_chips(cn[key])}</div>")
     if tabs:
+        _fold(body, fold_from, "more-activity", "Faollik va so'zlar", "qaysi soatlarda post chiqadi, so'zlar, havolalar, emoji")
         body.append("</section>")
         body.append(plan_html)
         body.append(_tips_panel(ch, tips_top_html))
         body.append(TABS_SCRIPT)
     body.append("<p class='muted'>telegram-analiz yordamida yaratildi.</p>")
     return _page(title, body)
+
+
+def _fold(body: list[str], start: int, key: str, title: str, hint: str) -> None:
+    """``body`` ning ``start`` dan keyingi qismini yopiq bo'limga yig'adi (bosganda ochiladi)."""
+    inner = "".join(body[start:])
+    del body[start:]
+    body.append(f"<details class='card fold' id='{key}'><summary><span>{html.escape(title)}"
+                f"<small>{html.escape(hint)}</small></span></summary><div>{inner}</div></details>")
 
 
 def _tabs_open(n_tips: int, with_plan: bool) -> str:
@@ -1270,7 +1301,7 @@ def _tips_panel(ch: dict[str, Any], extra: str = "") -> str:
     parts.append("</div>")
     if types:
         parts.append("<div class='card'><h2>Qaysi post turi ko'proq ko'riladi</h2>" + _table(
-            ["Tur", "Postlar", "O'rt. ko'rish", "Mediana"],
+            ["Tur", "Postlar", "O'rt. ko'rish", "Odatdagisi"],
             [[r["key"], r["posts"], r["avg_views"], r["median_views"]] for r in types]) + "</div>")
     parts.append("</section>")
     return "".join(parts)
@@ -1317,11 +1348,11 @@ function run(list,keep){list.forEach(function(s){if(s.type||(keep&&s.hasAttribut
   var n=document.createElement('script');n.textContent=s.textContent;if(s.isConnected&&s.ownerDocument===document){s.replaceWith(n);}else{document.body.append(n);n.remove();}});}
 function swap(doc,url){
   var main=document.querySelector('main'),nm=document.importNode(doc.querySelector('main'),true),door=document.getElementById('door'),nd=nm.querySelector('#door'),
-      open=[].map.call(document.querySelectorAll('details'),function(x){return x.open;}),y=scrollY,id=(document.activeElement||{}).id;
+      open=[].map.call(document.querySelectorAll('details[open]'),function(x){return x.id;}),y=scrollY,id=(document.activeElement||{}).id;
   off.forEach(function(f){f();});off=[];dirty=false;
   if(door&&nd){['net','goal','at','posts'].forEach(function(k){door.dataset[k]=nd.dataset[k];});nd.replaceWith(door);}
   main.replaceWith(nm);document.title=doc.title;
-  nm.querySelectorAll('details').forEach(function(x,i){if(open[i])x.open=true;});
+  nm.querySelectorAll('details').forEach(function(x){if(x.id&&open.indexOf(x.id)>=0)x.open=true;});
   history.replaceState(null,'',url);cur=location.pathname+location.search;
   run([].slice.call(nm.querySelectorAll('script')),door&&nd);
   run([].filter.call(doc.querySelectorAll('body script'),function(s){return !s.closest('main');}),door&&nd);
@@ -1353,7 +1384,7 @@ return {on:on,every:every,after:after,go:go,busy:busyNow,need:need};
 
 def _page(title: str, body: list[str]) -> str:
     # Dizayn yoki skriptlar yangilangan bo'lsa, yengil yangilash o'rniga sahifa bir marta to'liq ochiladi.
-    code = CSS + charts.CSS + door.CSS + charts.SCRIPT + door.SCRIPT + scenes.SCRIPT + SOFT_SCRIPT + TABS_SCRIPT + PLAN_SCRIPT
+    code = CSS + charts.CSS + door.CSS + impact.CSS + impact.SCRIPT + charts.SCRIPT + door.SCRIPT + scenes.SCRIPT + SOFT_SCRIPT + TABS_SCRIPT + PLAN_SCRIPT
     version = hashlib.sha256(code.encode()).hexdigest()[:12]
     return (
         "<!doctype html><html lang='uz'><head><meta charset='utf-8'>"
@@ -1362,7 +1393,7 @@ def _page(title: str, body: list[str]) -> str:
         f"<title>{html.escape(title)} tahlili</title>"
         "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600"
         "&family=IBM+Plex+Sans:wght@400;600&display=swap'>"
-        f"<meta name='jr-ver' content='{version}'><style>{CSS}{charts.CSS}{door.CSS}</style>{SOFT_SCRIPT}</head>"
+        f"<meta name='jr-ver' content='{version}'><style>{CSS}{charts.CSS}{door.CSS}{impact.CSS}</style>{SOFT_SCRIPT}</head>"
         f"<body><main>{''.join(body)}</main>{charts.SCRIPT}</body></html>"
     )
 

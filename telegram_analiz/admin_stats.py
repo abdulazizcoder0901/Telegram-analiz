@@ -131,12 +131,15 @@ async def resolve_channel(client, ref: str):
 
 
 def _media_kind(msg: Any) -> str | None:
+    media = type(getattr(msg, "media", None)).__name__
+    if media == "MessageMediaWebPage":  # havola ko'rinishi: Telethon uning rasmini post rasmi deb beradi
+        return None
     for attr, kind in (("poll", "poll"), ("video_note", "video_message"), ("voice", "voice_message"),
                        ("sticker", "sticker"), ("gif", "animation"), ("video", "video_file"),
                        ("audio", "audio_file"), ("photo", "photo"), ("document", "file")):
         if getattr(msg, attr, None):
             return kind
-    return None
+    return "other" if media.startswith("MessageMedia") and media != "MessageMediaEmpty" else None
 
 
 def _reactions(msg: Any) -> dict[str, int]:
@@ -209,6 +212,18 @@ async def _channel_posts(client, entity, channel_id: int | None) -> list[dict[st
     return merge_albums(posts)
 
 
+async def _post_media(client, entity, ids: list[int]) -> dict[str, dict[str, Any]]:
+    """Ochiq sahifada turi ko'rinmagan postlar: ID → {"media", "text"}. O'chirilgan post ham yoziladi (qayta so'ralmasin)."""
+    out: dict[str, dict[str, Any]] = {}
+    for i, msg in zip(ids, await client.get_messages(entity, ids=ids)):
+        if msg is None:
+            out[str(i)] = {"media": "other", "text": ""}
+            continue
+        post = post_from_message(msg, None)
+        out[str(i)] = {"media": "album" if post["group"] else post["media"], "text": post["text"]}
+    return out
+
+
 async def _similar_channels(client, entity) -> list[dict[str, Any]]:
     """Telegram'ning "o'xshash kanallar" tavsiyasi (kanal sahifasida ko'rinadigan ro'yxat)."""
     from telethon import functions
@@ -236,7 +251,7 @@ async def _channel_info(client, entity) -> dict[str, Any]:
 
 
 async def _fetch_async(client, channel: str, hash_key: str | None = None,
-                       with_posts: bool = False) -> dict[str, Any]:
+                       with_posts: bool = False, media_ids: list[int] | None = None) -> dict[str, Any]:
     from telethon import errors, functions, types
 
     entity = await resolve_channel(client, channel)
@@ -275,6 +290,11 @@ async def _fetch_async(client, channel: str, hash_key: str | None = None,
         member_error = f"{type(exc).__name__}: {exc}"
 
     extra: dict[str, Any] = {}
+    if media_ids:
+        try:
+            extra["post_media"] = await _post_media(client, entity, media_ids)
+        except Exception as exc:  # noqa: BLE001 — tur aniqlanmasa ham statistika ishlayversin
+            extra["post_media_error"] = f"{type(exc).__name__}: {exc}"
     if with_posts:
         # Yopiq kanal: postlar va kanal ma'lumoti ham shu ulanishda (ochiq veb-sahifa yo'q).
         try:
@@ -312,7 +332,8 @@ async def _fetch_async(client, channel: str, hash_key: str | None = None,
 
 
 def fetch_stats(channel: str, api_id: int, api_hash: str, session: str = "telegram_analiz",
-                timeout: float | None = None, with_posts: bool = False) -> dict[str, Any]:
+                timeout: float | None = None, with_posts: bool = False,
+                media_ids: list[int] | None = None) -> dict[str, Any]:
     """``session`` — sessiya fayli nomi yoki ``make_session`` bergan matnli kalit (StringSession)."""
     try:
         from telethon import TelegramClient, errors
@@ -336,7 +357,7 @@ def fetch_stats(channel: str, api_id: int, api_hash: str, session: str = "telegr
             await client.start()  # birinchi marta telefon raqam va kod so'raydi
         async with client:
             try:
-                return await _fetch_async(client, channel, api_hash, with_posts=with_posts)
+                return await _fetch_async(client, channel, api_hash, with_posts=with_posts, media_ids=media_ids)
             except errors.ChatAdminRequiredError as exc:
                 raise ExportError(
                     "Statistika yopiq: akkauntingiz bu kanalda admin emas yoki kanalda statistika "

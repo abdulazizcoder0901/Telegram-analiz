@@ -139,6 +139,15 @@ Telegram uni faqat 48 soat saqlaydi, shuning uchun sayt jurnalni yig'ib, Upstash
 Sayt ochilmasa ham har kuni bir marta yig'ish uchun `vercel.json` da cron bor. Kuzatuv boshlanishidan
 oldin qo'shilganlar "noma'lum" bo'ladi; to'liq ajratish kuzatuv boshlangan keyingi oydan.
 
+### Postlar natijasi va post turlari
+
+"Postlar natijasi" jadvali (`telegram_analiz/impact.py`) har post chiqqandan keyingi 24 soatda nechta odam kirgani va
+chiqqanini (obunachilar jurnalidan) hamda postga nechta lid kelganini ko'rsatadi. Jurnal shu kunning kamida 85% harakatini
+ko'rmagan bo'lsa, son o'rniga "—" chiqadi. Bu bog'liqlik, sabab isboti emas: reklama ham odam olib keladi.
+
+Ochiq sahifa ayrim postlarning turini bermaydi. Ularning ID'si `tg:<kanal>:post_need` ga yoziladi, keyingi admin ulanishi
+asl turi va matnini bir marta olib, `tg:<kanal>:post_media` ga saqlaydi (`telegram_analiz/post_media.py`).
+
 ### Nega obunachilar chiqib ketmoqda (Tavsiyalar bo'limi)
 
 Telegram sababini aytmaydi, shuning uchun sayt bog'liqliklarni qidiradi va ularga mos tavsiya beradi:
