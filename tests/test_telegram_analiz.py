@@ -306,6 +306,17 @@ class DoorTests(unittest.TestCase):
         self.assertEqual([e["n"] for e in view["events"]], ["@yangi", "@a"])  # eskisi yo'q, takror yo'q
         self.assertEqual((view["joined"], view["left"], view["live"]), (2, 0, True))
 
+    def test_counts_for_24_12_and_1_hours(self):
+        from telegram_analiz import door
+        data = {"until": "2026-12-26T12:00:00+00:00", "events": [
+            {"t": "join", "at": "2026-12-26T11:30:00+00:00", "n": "@a"}, {"t": "leave", "at": "2026-12-26T11:00:00+00:00"},
+            {"t": "join", "at": "2026-12-26T10:59:59+00:00"}, {"t": "join", "at": "2026-12-25T23:59:00+00:00"}]}
+        view = door.public_view(data, False, now=self.now())
+        self.assertEqual(view["windows"], {"24": [3, 1], "12": [2, 1], "1": [1, 1]})
+        page = door.render()
+        for label in ("24 soat", "12 soat", "1 soat"):
+            self.assertIn(f">{label}</button>", page)
+
     def test_bot_reports_channel_changes(self):
         from telegram_analiz import bot, door
         from telegram_analiz.history import HistoryStore, JSONStore

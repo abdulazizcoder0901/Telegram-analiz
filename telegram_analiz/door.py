@@ -19,9 +19,10 @@ from . import scenes
 from .history import storage_name
 
 COOKIE = "jr_names"
-KEEP = 40  # sahnada ko'rsatiladigan oxirgi hodisalar
+KEEP = 200  # ro'yxatga yuboriladigan oxirgi hodisalar (sutkada odatda 140 ga yaqin)
 TTL = 48 * 3600
-HOURS = 24  # sahnalar va hisob shu oraliqni ko'rsatadi
+HOURS = 24  # sahnalar shu oraliqni ko'rsatadi
+WINDOWS = (24, 12, 1)  # ro'yxat va hisob uchun tanlov, soatda
 
 
 def storage_key(channel: str) -> str:
@@ -73,12 +74,19 @@ def load_feed(store: Any, channel: str) -> tuple[list[dict[str, Any]], bool]:
 def public_view(data: dict[str, Any] | None, with_names: bool, feed: list[dict[str, Any]] | None = None,
                 live: bool = False, now: datetime | None = None) -> dict[str, Any]:
     """Oxirgi 24 soat. Jurnal o'qilgan vaqtgacha jurnal, undan keyin bot yuborgan hodisalar olinadi."""
-    since = ((now or datetime.now(timezone.utc)) - timedelta(hours=HOURS)).isoformat(timespec="seconds")
+    now = now or datetime.now(timezone.utc)
+
+    def ago(hours: int) -> str:
+        return (now - timedelta(hours=hours)).isoformat(timespec="seconds")
+
+    since = ago(HOURS)
     until = (data or {}).get("until") or max((e["at"] for e in (data or {}).get("events") or []), default="")
     events = list((data or {}).get("events") or []) + [e for e in feed or [] if e["at"] > until]
     events = sorted((e for e in events if e["at"] >= since), key=lambda e: e["at"], reverse=True)
     return {"live": live, "ready": bool(data or feed), "names": with_names,
             "joined": sum(e["t"] == "join" for e in events), "left": sum(e["t"] == "leave" for e in events),
+            "windows": {str(h): [sum(e["t"] == t and e["at"] >= ago(h) for e in events) for t in ("join", "leave")]
+                        for h in WINDOWS},
             "events": [{"t": e["t"], "at": e["at"], "n": e.get("n") if with_names else None} for e in events[:KEEP]]}
 
 
@@ -115,9 +123,12 @@ def render(base: dict[str, Any] | None = None) -> str:
         f"<button type='button' data-m='{k}' aria-pressed='{'true' if k == 'door' else 'false'}'><svg viewBox='0 0 16 16' width='15' height='15' "
         f"fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
         f"<path d='{d}'/></svg>{label}</button>" for k, label, d in TABS)
+    wins = "".join(f"<button type='button' data-h='{h}' aria-pressed='{'true' if h == HOURS else 'false'}'>{h} soat</button>"
+                   for h in WINDOWS)
     return (f"<div class='card door' id='door'{data}><div class='cx-h'><h2>Kim kirdi, kim chiqdi</h2>"
             f"<div class='seg dr-tabs' role='group' aria-label='Animatsiya turi'>{tabs}</div>"
-            "<div class='dr-sum' aria-live='off'></div></div><div class='dr-body'><div>"
+            f"<div class='dr-side'><div class='dr-sum' aria-live='off'></div>"
+            f"<div class='seg dr-win' role='group' aria-label=\"Qancha vaqt ko'rsatilsin\">{wins}</div></div></div><div class='dr-body'><div>"
             "<div class='dr-scene' role='img' aria-label='Obunachilar kirib-chiqayotgan sahna'>"
             "<div class='dr-sign'>Junior IT</div><div class='dr-lamp'></div>"
             "<div class='dr-frame'><div class='dr-out'></div><div class='dr-leaf'><i></i><b></b></div></div>"
@@ -138,6 +149,7 @@ CSS = """
 @keyframes dr-pulse{0%{box-shadow:0 0 0 0 #2fbf7f88}70%,100%{box-shadow:0 0 0 8px #2fbf7f00}}
 @media (prefers-reduced-motion:reduce){.dr-live::before{animation:none}}
 .dr-list[hidden]{display:none}
+.dr-side{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}.dr-none{padding:10px 9px;color:var(--muted);font-size:14px}
 .door{--dr-w1:#dfe9f6;--dr-w2:#c6d6ea;--dr-f1:#b58d63;--dr-f2:#9a744d;--dr-leafc:#3f9a68;--dr-pot:#d9773a;--dr-wood:#8a5a34;--dr-wood2:#74492a;--dr-trim:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .door{--dr-w1:#1c2b45;--dr-w2:#142036;--dr-f1:#3b2c26;--dr-f2:#2a1f1c;--dr-leafc:#2f7d57;--dr-pot:#c2632c;--dr-wood:#8f5b33;--dr-wood2:#6d4325;--dr-trim:#35496b}}
 :root[data-theme="dark"] .door{--dr-w1:#1c2b45;--dr-w2:#142036;--dr-f1:#3b2c26;--dr-f2:#2a1f1c;--dr-leafc:#2f7d57;--dr-pot:#c2632c;--dr-wood:#8f5b33;--dr-wood2:#6d4325;--dr-trim:#35496b}
@@ -182,6 +194,7 @@ CSS = """
 .dr-list .leave i{color:var(--bad);background:color-mix(in srgb,var(--bad) 16%,transparent)}
 .dr-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dr-list time{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .still .dr-p *{animation-play-state:paused!important}
+@media (max-width:560px){.dr-side{width:100%;justify-content:space-between}.dr-win button{padding:0 8px}.dr-live{margin-right:8px}}
 @media (max-width:760px){.dr-body{grid-template-columns:minmax(0,1fr)}.dr-list{height:176px}.dr-frame,.dr-light{left:10%}.dr-sign,.dr-p{left:calc(10% + 54px)}.dr-plant{left:auto;right:3%;opacity:.9}.dr-lamp{left:70%}}
 @media (prefers-reduced-motion:reduce){.door *{animation:none!important;transition:none!important}}
 """ + scenes.CSS
@@ -191,7 +204,7 @@ var d=document.getElementById('door');if(!d)return;
 var $=function(q){return d.querySelector(q);},scene=$('.dr-scene'),p=$('.dr-p'),list=$('.dr-list'),msg=$('.dr-msg'),
     MS=['yan','fev','mar','apr','may','iyun','iyul','avg','sen','okt','noy','dek'],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,
     ev=[],btns=[],queue=[],timer=0,ready=false,busy=false,run=0,visible=false,anim=null,
-    J=0,L=0,mode='door',chip=$('.sc-chip'),sc={};
+    J=0,L=0,span=24,wins=null,mode='door',chip=$('.sc-chip'),sc={};
 var LOOK=[['#3b82d6','#2f6bb3','#26364f'],['#e0803a','#bf6728','#2c3a55'],['#2f9e78','#247d5f','#3a3550'],['#8a63c9','#6f4dab','#26364f'],['#d4567a','#b04263','#32415c'],['#e3b23c','#bf9229','#2c3a55']],
     HAIR=['#2b1d16','#4a2f20','#15151c','#6b4327'],SKIN=['#f0c3a0','#e0a982','#c98d66'];
 function hash(s){var h=7;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
@@ -237,7 +250,7 @@ function play(e){
   if(!seen()||e.at>seen())seen(e.at);
   var id=++run,i=ev.indexOf(e);
   btns.forEach(function(b,j){b.setAttribute('aria-current',j===i);});
-  var b=btns[i];if(b)list.scrollTo({top:b.offsetTop-list.offsetTop-list.clientHeight/2+20,behavior:calm?'auto':'smooth'});
+  var b=btns[i];if(b&&!b.parentNode.hidden)list.scrollTo({top:b.offsetTop-list.offsetTop-list.clientHeight/2+20,behavior:calm?'auto':'smooth'});
   sc[mode].play(e,id).then(function(){return wait(400,id);}).then(next).catch(function(){});
 }
 function doorPlay(e,id){
@@ -274,11 +287,26 @@ function sync(){sc[mode].wake();if(anim&&anim.playState!=='finished'&&anim.playS
 function still(){d.classList.toggle('still',!api.alive());}
 document.addEventListener('visibilitychange',function(){still();sync();});
 new IntersectionObserver(function(x){visible=x[0].isIntersecting;still();sync();},{threshold:.2}).observe(scene);
+// 24 / 12 / 1 soat: hisob va ro'yxat shu oraliqqa o'tadi. Sahnalar har doim 24 soat bo'yicha ishlaydi.
+var SPANS=[].map.call(d.querySelectorAll('.dr-win button'),function(b){return +b.dataset.h;}),shown=0,none=document.createElement('li');none.className='dr-none';
+try{var sp=+localStorage.getItem('door-span');if(SPANS.indexOf(sp)>=0)span=sp;}catch(e){}
+function windowed(){
+  if(!wins)return;
+  var from=Date.now()-span*36e5,c=[0,0],s=$('.dr-sum b.up'),l=$('.dr-sum b.down');shown=0;
+  ev.forEach(function(e,i){var on=span===24||Date.parse(e.at)>=from;btns[i].parentNode.hidden=!on;if(on){shown++;c[e.t==='join'?0:1]++;}});
+  if(ev.length<J+L)c=wins[span]||c;
+  s.textContent='+'+c[0];l.textContent='−'+c[1];
+  d.querySelectorAll('.dr-win button').forEach(function(b){b.setAttribute('aria-pressed',+b.dataset.h===span);});
+  none.textContent='Oxirgi '+span+' soatda hech kim kirmadi va chiqmadi';if(ev.length&&!shown)list.append(none);else none.remove();
+  note();}
+d.querySelectorAll('.dr-win button').forEach(function(b){b.addEventListener('click',function(){
+  span=+b.dataset.h;try{localStorage.setItem('door-span',span);}catch(e){}list.scrollTop=0;windowed();});});
+setInterval(function(){if(!document.hidden)windowed();},60000);
 var names=false;
 function note(){
   var t=mode==='tree'?"Daraxt oy boshidan sof o'sishni ko'rsatadi: odam qo'shilsa kattalashadi, ketsa kichrayadi. ":
-    mode==='room'?"Harorat ramziy: oxirgi 24 soatdagi kirish-chiqish va 3–10 kunlik postlar ko'rilishining oldingi oyga nisbatidan chiqadi. ":ev.length?"Oxirgi "+ev.length+" ta harakat, eng yangisidan boshlab. ":'';
-  $('.dr-note').textContent=t+(ev.length?"Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+(names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi."):'');}
+    mode==='room'?"Harorat ramziy: oxirgi 24 soatdagi kirish-chiqish va 3–10 kunlik postlar ko'rilishining oldingi oyga nisbatidan chiqadi. ":shown?"Oxirgi "+span+" soatdagi "+shown+" ta harakat, eng yangisidan boshlab. ":'';
+  $('.dr-note').textContent=t+(shown?"Ro'yxatdan birini bossangiz, o'sha odam ko'rsatiladi. "+(names?'Ismlar faqat shu brauzerda ko\'rinadi.':"Sayt ochiq bo'lgani uchun ismlar yashirilgan, ularni faqat kanal egasi ko'radi."):'');}
 function key(e){return e.at+e.t+(e.n||'');}
 // Yangi ro'yxatni ekranga chiqaradi va oldin ko'rilmagan hodisalarni qaytaradi.
 function take(j){
@@ -290,7 +318,7 @@ function take(j){
     if(o&&!used.has(o)){used.add(o);return o;}nu.push(e);return e;});
   var s=$('.dr-sum');s.textContent='';
   if(j.live){var lv=document.createElement('span');lv.className='dr-live';lv.textContent='Jonli';s.append(lv);}
-  J=j.joined;L=j.left;s.append('24 soatda: ');
+  J=j.joined;L=j.left;wins=j.windows||{};
   [['up','+'+j.joined],['down','−'+j.left]].forEach(function(q,i){var b=document.createElement('b');b.className=q[0];b.textContent=q[1];
     if(i)s.append(' / ');s.append(b);});
   if(nu.length||btns.length!==ev.length){
@@ -301,7 +329,7 @@ function take(j){
       b.append(ic,n,t);b.addEventListener('click',function(){queue=[];play(e);});li.append(b);list.append(li);btns.push(b);});
     list.scrollTop=top;}
   list.hidden=!ev.length;$('.dr-body').style.gridTemplateColumns=ev.length?'':'1fr';
-  names=j.names;note();
+  names=j.names;windowed();
   return nu;
 }
 function load(){return fetch('/api/door',{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;socket=r.headers.get('X-Live')==='1';return r.json();});}
