@@ -452,7 +452,7 @@ class VercelFunctionTests(unittest.TestCase):
         self.assertNotIn("<h2>Tavsiyalar</h2>", main_part)
         self.assertIn("<h2>Tavsiyalar</h2>", tips_part)
         self.assertEqual(self.mod.run({"channel": ["a b"]})[0], 400)
-        self.assertEqual(self.mod.slot_start(600 * 5 + 7), 600 * 5)
+        self.assertEqual(self.mod.slot_start(300 * 5 + 7), 300 * 5)
 
     def test_period_picker_sends_only_the_active_period(self):
         def sent(query):
@@ -511,7 +511,7 @@ class VercelFunctionTests(unittest.TestCase):
         self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] = v - 5
         self.mod.run({"preset": ["14"], "v": [str(v)]})
         self.assertGreater(len(self.calls), n)
-        # yangi 10 daqiqalik oraliq boshlansa — qayta yig'iladi
+        # yangi 5 daqiqalik oraliq boshlansa — qayta yig'iladi
         n = len(self.calls)
         self.mod._CACHE[("junior_ITacademy", "+5")]["fetched"] -= 1300
         self.mod.run({"preset": ["14"]})

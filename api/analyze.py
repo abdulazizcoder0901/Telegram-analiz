@@ -55,7 +55,7 @@ TITLE = "Junior: Telegram"
 MAX_POSTS = 2500
 TIME_BUDGET = 40  # soniya; Vercel funksiyasi 60 soniyada to'xtatiladi
 ADMIN_TIMEOUT = 25  # Telegram admin statistikasi (postlar bilan parallel)
-SLOT = 600  # ma'lumot har 10 daqiqada (:00, :10, :20 …) yangilanadi
+SLOT = 300  # ma'lumot har 5 daqiqada (:00, :05, :10 …) yangilanadi
 ACTION = "/api/analyze"
 
 # (kanal, tz) → {"fetched": epoch, "posts": {id: Message}, "info": dict, "complete": bool}
@@ -439,7 +439,7 @@ def slot_start(ts: float) -> float:
 def collect(channel: str, tz_raw: str, tz, since: date | None, min_fetched: float, deadline: float) -> dict:
     """Postlarni ``since`` sanasigacha yig'adi; keshdagi postlardan davom etadi.
 
-    Kesh ``min_fetched`` dan oldin olingan bo'lsa (yangi 10 daqiqalik oraliq boshlangan yoki
+    Kesh ``min_fetched`` dan oldin olingan bo'lsa (yangi 5 daqiqalik oraliq boshlangan yoki
     "Yangilash" bosilgan), hammasi Telegram'dan qaytadan yig'iladi. Parallel so'rovlar navbat bilan
     yig'adi: aks holda biri qo'shgan postlarni ikkinchisi "yangisi yo'q — tarix tugadi" deb tushunadi.
     """
@@ -606,7 +606,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
     }
     fetched = entry["fetched"]
     next_update = slot_start(now) + SLOT
-    # CDN sahifani faqat joriy 10 daqiqalik oraliq oxirigacha saqlaydi. Telegram qulfi band bo'lib, so'ralganidan
+    # CDN sahifani faqat joriy 5 daqiqalik oraliq oxirigacha saqlaydi. Telegram qulfi band bo'lib, so'ralganidan
     # eski nusxa chiqqan bo'lsa, umuman saqlanmaydi: sahifa birozdan keyin qayta so'raydi.
     behind = admin_entry is not None and admin_entry["fetched"] < min_fetched
     cache_headers = {"Cache-Control": "no-store" if behind

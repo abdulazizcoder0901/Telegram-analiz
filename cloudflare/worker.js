@@ -25,7 +25,7 @@ export class Live extends DurableObject {
 }
 
 export default {
-  // Har 10 daqiqada: saytni hech kim ochmasa ham Vercel yangi ma'lumotni yig'ib qo'yadi.
+  // Har 5 daqiqada: saytni hech kim ochmasa ham Vercel yangi ma'lumotni yig'ib qo'yadi.
   async scheduled(event, env) {
     const reply = await fetch(new URL("/api/analyze", env.ORIGIN));
     await reply.body?.cancel();

@@ -546,12 +546,12 @@ var url=new URL(location.href),v=+(url.searchParams.get('v')||0);
 if(v)setV(v);
 // "Yangilash" boshqa sahifada bosilgan bo'lsa, eski (keshdagi) sahifani yangisiga almashtiramiz.
 var lastV=getV();
-if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-600){url.searchParams.set('v',lastV);JR.after(function(){JR.go(url.toString());},0);}
+if(!v&&lastV>dataTs&&nextTs&&lastV>=nextTs-300){url.searchParams.set('v',lastV);JR.after(function(){JR.go(url.toString());},0);}
 var r=document.getElementById('tb-refresh');
 if(r)r.addEventListener('click',function(e){if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();
   if(r.getAttribute('aria-busy')==='true')return;var u=new URL(r.href,location.href),t=r.lastChild;u.searchParams.set('refresh',Date.now());
   r.setAttribute('aria-busy','true');t.textContent=' Yangilanmoqda…';JR.go(u.toString()).then(function(ok){if(ok===false&&r.isConnected){r.removeAttribute('aria-busy');t.textContent=' Yangilash';}});});
-// Har 10 daqiqada (keyingi yangilanish vaqtida) ma'lumotni o'zi, sahifani ochib-yopmasdan yangilaydi.
+// Har 5 daqiqada (keyingi yangilanish vaqtida) ma'lumotni o'zi, sahifani ochib-yopmasdan yangilaydi.
 function reload(){var u=new URL(location.href);u.searchParams.delete('v');u.searchParams.delete('refresh');
   if(JR.busy())return JR.after(reload,30000);
   JR.go(u.toString(),{auto:true}).then(function(ok){if(ok===false)JR.after(reload,60000);});}

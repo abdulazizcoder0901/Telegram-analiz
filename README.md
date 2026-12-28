@@ -65,7 +65,7 @@ oy va sanalar oralig'i bitta davr tugmasida (oylar + kalendar), post turi va **�
 URL parametrlari: `preset=7|14|30|today|yesterday|this_month|last_month|all`, `month=2026-10`,
 `from=2026-10-01&to=2026-10-15`, `type=photo`, `refresh=1`.
 
-Ma'lumot har 10 daqiqada yangilanadi; ochiq sahifa ham shu vaqtda o'zi yangilanadi.
+Ma'lumot har 5 daqiqada yangilanadi; ochiq sahifa ham shu vaqtda o'zi yangilanadi.
 **↻ Yangilash** postlarni shu zahoti qaytadan yig'adi va `?v=<vaqt>` ga yo'naltiradi — shundan keyingi
 barcha tugma va filtrlar aynan shu yangi ma'lumotni ko'rsatadi.
 Sayt tanlangan davr va solishtirish davrini qamrash uchun kerakli postlarni o'zi yig'adi
@@ -80,7 +80,7 @@ npx vercel deploy --prod
 Saytning "Asosiy" bo'limi tepasida **Obunachilar** qismi: hozirgi son (Telegram'dagidek o'zgarish bilan),
 oy/davr boshida va oxirida, qo'shilgan, chiqib ketgan, sof o'zgarish, bildirishnoma yoqilganlar,
 post boshiga ko'rish/ulashish/reaksiya, jami obunachilar grafigi, kunlik qo'shilgan/chiqqan grafigi
-va jadvali, yangi obunachilar manbasi. Ma'lumot Telegram admin statistikasidan har 10 daqiqada olinadi.
+va jadvali, yangi obunachilar manbasi. Ma'lumot Telegram admin statistikasidan har 5 daqiqada olinadi.
 
 Sozlash (bir marta):
 
@@ -161,11 +161,11 @@ Upstash'da (`tg:report_bot`) saqlanadi; hisobotni faqat shu maxfiy havola orqali
 Hisobot boti kanalda admin bo'lsa, Telegram har bir kirish va chiqishni unga darhol yuboradi (`chat_member`). `api/bot.py`
 uni `tg:<kanal>:door_feed` ga yozadi, ochiq sahifa 15 soniyada bir so'raydi. Yangi
 harakat chiqsa, faqat animatsiya emas, raqam va grafiklar ham yangilanadi (`JR.need`, ko'pi bilan daqiqada bir marta). Telegram ba'zan bunday xabarni o'tkazib
-yuboradi, shuning uchun asosiy manba 10 daqiqada bir o'qiladigan jurnal bo'lib qoladi.
+yuboradi, shuning uchun asosiy manba 5 daqiqada bir o'qiladigan jurnal bo'lib qoladi.
 
 * Webhook'ni yangilash va bot adminligini tekshirish: `/api/report?key=<LOGIN_KEY>&step=hook`.
 * **Cloudflare (Workers Free, ixtiyoriy):** `cloudflare/worker.js` saytni Vercel'dan o'tkazib beradi va yangi harakat
-  haqida ochiq sahifalarga WebSocket orqali darhol signal yuboradi. Har 10 daqiqada saytni
+  haqida ochiq sahifalarga WebSocket orqali darhol signal yuboradi. Har 5 daqiqada saytni
   o'zi ochib, ma'lumotni yangilatadi. Worker'da maxfiy kalit ham, ism ham yo'q.
   Yuklash: `cd cloudflare && npm install && npx wrangler deploy`, keyin Vercel'da `LIVE_URL` = Worker manzili va
   `step=hook` ni qayta ochish. Worker ishlamay qolsa, `LIVE_URL` ni o'chirib `step=hook` ni yana ochish kifoya.
