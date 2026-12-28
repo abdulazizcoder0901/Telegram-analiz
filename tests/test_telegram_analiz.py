@@ -751,7 +751,7 @@ class FollowersTests(unittest.TestCase):
         page = (FIX / "channel_page.html").read_text(encoding="utf-8")
         mod.fetch_page = lambda channel, before, timeout=10: page if before is None else ""
         raw, *_ = _fake_admin_stats()
-        raw["followers"] = {"current": 5237, "previous": 5292}
+        raw["followers"] = {"current": 5237.0, "previous": 5292.0}  # Telegram kasr son beradi
         raw["views_per_post"] = {"current": 1000, "previous": 1408}
         xs = raw["graphs"]["followers_graph"]["columns"][0]
         raw["graphs"]["new_followers_by_source_graph"] = {
@@ -853,6 +853,10 @@ class PostImpactTests(unittest.TestCase):
         self.assertEqual(post_media.wanted(js, "junior_ITacademy"), [])
         self.assertEqual(post_media.apply(js, "junior_ITacademy", posts), 2)
         self.assertEqual((posts[3].media_type, posts[3].text, posts[1].media_type, posts[1].text), ("video_file", "Asl matn", None, "eski"))
+        posts[1].media_type, posts[1].text = "unsupported", ""
+        post_media.save(js, "junior_ITacademy", {"1": {"media": None, "text": ""}})
+        post_media.apply(js, "junior_ITacademy", posts)
+        self.assertEqual(posts[1].media_type, "other")
 
     def test_telegram_message_kinds(self):
         import asyncio

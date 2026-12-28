@@ -622,7 +622,7 @@ def run(query: dict[str, list[str]]) -> tuple[int, str, str, dict[str, str]]:
 
     chat = _build_chat(channel, list(entry["posts"].values()), entry["info"])
     # Obunachilar soni hamma joyda bitta: ochiq sahifadagi son Telegram statistikasidan bir oz orqada yuradi.
-    chat.subscribers = (((admin_entry or {}).get("raw") or {}).get("followers") or {}).get("current") or chat.subscribers
+    chat.subscribers = int((((admin_entry or {}).get("raw") or {}).get("followers") or {}).get("current") or 0) or chat.subscribers
     filtered = filter_range(chat, start, end, filters.types)
     result = analyze(filtered, top_n=10)
 

@@ -46,8 +46,9 @@ def apply(js: Any, channel: str, posts: dict[int, Any]) -> int:
         if row is None:
             missing.append(i)
             continue
-        posts[i].media_type = row.get("media")
         posts[i].text = posts[i].text or row.get("text") or ""
+        # Matni ham, turi ham yo'q: Telegram'ning bizga noma'lum yangi formati, "Matn" deb bo'lmaydi.
+        posts[i].media_type = row.get("media") or (None if posts[i].text else "other")
         done += 1
     missing = missing[:LIMIT]
     if missing and missing != js.get(_keys(channel)[1]):
